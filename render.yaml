@@ -1,0 +1,21 @@
+# Render blueprint for tinymel's API. The front end stays static on GitHub Pages;
+# this service is the CORS-enabled proxy that server.js already provides.
+#
+# Dashboard: New → Blueprint → pick this repo → Apply.
+services:
+  - type: web
+    name: tinymel-api
+    runtime: node
+    plan: free
+    region: singapore        # closest to YMML; not changeable after creation
+    branch: main
+    buildCommand: npm install --no-audit --no-fund
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: ALLOWED_ORIGIN
+        value: https://thomaswos.github.io
+      - key: RADIUS_NM
+        value: "15"

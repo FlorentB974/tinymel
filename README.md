@@ -80,6 +80,7 @@ watermarks keyless requests, so it is not used.
 | `PORT` | `5173` | HTTP port |
 | `RADIUS_NM` | `15` | Search radius around YMML, nautical miles |
 | `CACHE_MS` | `2000` | Upstream cache / minimum poll interval, ms |
+| `ALLOWED_ORIGIN` | `*` | CORS origin for `/api/*`; set it to the Pages origin in production |
 
 Client-side constants (poll interval, trail length) live in `CFG` at the top of
 `public/app.js`.
@@ -98,39 +99,49 @@ with.
 
 ## Deploying
 
-**With a Node host** (VPS, Fly, Render, Railway…): push the repo, `npm start`.
-Nothing else to do.
+Two shapes, both exercised against the live feeds.
 
-**Static hosting (GitHub Pages, Netlify, S3…):** possible, but not bare. Tested
-in a browser, `api.adsb.lol`, `opendata.adsb.fi` and `opensky-network.org` all
-refuse cross-origin reads (`TypeError: Failed to fetch`); only reference-data
-APIs such as `api.adsbdb.com` send `Access-Control-Allow-Origin: *`. So you need
-one small function in front of the feed. `worker/worker.js` is that function, as
-a Cloudflare Worker (no dependencies, same JSON shape as `server.js`):
+### 1. Node host + static front end (recommended for a public site)
 
-```sh
-npx wrangler deploy worker/worker.js --name tinymel-api   # or: cd worker && wrangler deploy
-```
+`server.js` is a normal HTTP service: it serves `public/` *and* the proxy, so it
+works alone, or as a CORS-enabled API behind Pages.
+
+- **Render** — the repo carries a blueprint (`render.yaml`: free plan, Singapore,
+  `/healthz`, `ALLOWED_ORIGIN` preset). Dashboard → **New → Blueprint** → pick
+  `thomasWos/tinymel` → Apply. Free instances sleep after 15 min idle, so the
+  first load after a quiet spell waits ~40 s before the map fills in.
+- **Any VPS / Fly / Railway** — `PORT=8080 ALLOWED_ORIGIN=https://you.github.io npm start`
+  behind a process manager or in Docker.
 
 Then point the static page at it and redeploy:
 
 ```html
-<meta name="tinymel-api" content="https://tinymel-api.<you>.workers.dev/" />
+<meta name="tinymel-api" content="https://tinymel-api.onrender.com/" />
 ```
 
-`public/index.html` already carries that tag (empty = same origin). The included
-`.github/workflows/pages.yml` publishes `public/` to Pages on every push to
-`main`; `airport.json` is committed, so the Pages build needs no build step.
+This path is the one to use if more than a couple of people will watch: adsb.fi
+allows ~1 request/second with no daily cap, and the 2 s server cache means a
+crowd still costs one upstream call per 2 s.
 
-Set `ALLOWED_ORIGIN` in `worker/wrangler.toml` to your Pages origin instead of
-`*` once it works. Workers' free tier (100k requests/day) is plenty: the worker
-caches the upstream response for 2 s at the edge, so all visitors share one
-request per 2 s rather than one per visitor.
+### 2. Static host + Cloudflare Worker
+
+`worker/worker.js` is the same proxy as an edge function, with CORS and a 2 s
+edge cache. It works, but read the quota before relying on it:
+
+| Feed | From a Worker | Limit |
+| --- | --- | --- |
+| adsb.fi | ❌ Cloudflare WAF challenge (`cdn-loop`) | 1 req/s, no daily cap |
+| adsb.lol | ✅ | **500 req/day per IP** (1,000 with a free key) |
+
+One tab polling every 5 s is ~17,000 requests/day, so the Worker deployment is a
+demo, not a public site — it degrades to `429` and an empty map under sustained
+watching. Cloudflare's own 100k/day allowance is irrelevant here; the bottleneck
+is the feed.
 
 Options that are **not** recommended: public CORS relays (fragile, and you are
-shifting the load onto a stranger's box), keyed APIs called from the browser
-(the key is public in a static bundle), or a GitHub Actions cron that snapshots
-the feed (5-minute floor — not live any more).
+shifting load onto a stranger's box), keyed APIs called from the browser (the
+key is public in a static bundle), or a GitHub Actions cron that snapshots the
+feed (5-minute floor — no longer live).
 
 ## Known limits
 
