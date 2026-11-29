@@ -117,7 +117,13 @@ Then point the static page at it and redeploy:
 
 ```html
 <meta name="tinymel-api" content="https://tinymel-api.onrender.com/" />
+<meta name="tinymel-api-fallback" content="https://tinymel-api.<you>.workers.dev/" />
 ```
+
+The fallback is optional: the client tries the primary first with a 6 s timeout
+and only then the spare, which is what makes the Worker deployment a useful
+cold-start cushion for a free Render instance. The HUD's `via …` shows which
+feed answered; hover it to see which host served.
 
 This path is the one to use if more than a couple of people will watch: adsb.fi
 allows ~1 request/second with no daily cap, and the 2 s server cache means a

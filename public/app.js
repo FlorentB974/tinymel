@@ -21,9 +21,20 @@ const PLANE_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="curre
 
 const $ = (id) => document.getElementById(id);
 
-/* Same-origin by default; set <meta name="tinymel-api"> to use a static host. */
-const API_META = document.querySelector('meta[name="tinymel-api"]')?.content?.trim() ?? '';
-const API_BASE = API_META ? `${API_META.replace(/\/+$/, '')}/` : '';
+/* Same-origin by default; the metas let a static host point at a separate API.
+   tinymel-api-fallback is optional and used only when the first host is cold/down. */
+const metaContent = (name) => document.querySelector(`meta[name="${name}"]`)?.content?.trim() ?? '';
+const apiBase = (raw) => (raw ? `${raw.replace(/\/+$/, '')}/` : '');
+const API_PRIMARY = apiBase(metaContent('tinymel-api'));
+const API_BASES = API_PRIMARY ? [API_PRIMARY, apiBase(metaContent('tinymel-api-fallback'))].filter(Boolean) : [''];
+const hostLabel = (base) => {
+  if (!base) return location.host;
+  try {
+    return new URL(base).host;
+  } catch {
+    return base;
+  }
+};
 const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const state = {
@@ -442,17 +453,41 @@ function clearError() {
   $('banner').hidden = true;
 }
 
-async function poll() {
+/** One attempt against one API host; short timeout so a cold host fails fast. */
+async function fetchTraffic(base) {
   const ctrl = new AbortController();
-  const timeout = setTimeout(() => ctrl.abort(), 9000);
-
+  const timeout = setTimeout(() => ctrl.abort(), 6000);
   try {
-    const res = await fetch(`${API_BASE}api/aircraft?radius=${CFG.radiusNm}`, { signal: ctrl.signal, cache: 'no-store' });
+    const res = await fetch(`${base}api/aircraft?radius=${CFG.radiusNm}`, {
+      signal: ctrl.signal,
+      cache: 'no-store',
+    });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       throw new Error(body.error || `HTTP ${res.status}`);
     }
-    const payload = await res.json();
+    return await res.json();
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function poll() {
+  try {
+    let payload = null;
+    let lastErr = null;
+
+    for (const base of API_BASES) {
+      try {
+        payload = await fetchTraffic(base);
+        $('source').title = hostLabel(base);
+        break;
+      } catch (err) {
+        lastErr = err.name === 'AbortError' ? new Error('timed out') : err;
+      }
+    }
+    if (!payload) throw lastErr ?? new Error('no API configured');
+
     const seen = new Set();
 
     for (const d of payload.aircraft ?? []) {
@@ -469,12 +504,9 @@ async function poll() {
     clearError();
     renderList();
   } catch (err) {
-    showError(
-      err.name === 'AbortError' ? 'feed timed out — retrying' : `feed unavailable — ${err.message}`,
-    );
+    showError(`feed unavailable — ${err.message}`);
     setStatus(state.lastOk ? 'stale' : 'down');
   } finally {
-    clearTimeout(timeout);
     schedule();
   }
 }
