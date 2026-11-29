@@ -12,16 +12,18 @@ const AIRPORT = { lat: -37.6733, lon: 144.8433 };
 // adsb.fi asks for <= 1 req/s; the edge cache means all visitors share the cost.
 const CACHE_SECONDS = 2;
 
+// adsb.fi has no daily cap but refuses Cloudflare worker egress (WAF challenge),
+// so adsb.lol — which allows it but caps at 500 req/day/IP — goes first.
 const SOURCES = [
-  {
-    name: 'adsb.fi',
-    url: ({ lat, lon, radius }) => `https://opendata.adsb.fi/api/v2/lat/${lat}/lon/${lon}/dist/${radius}`,
-    list: (body) => body.aircraft ?? body.ac,
-  },
   {
     name: 'adsb.lol',
     url: ({ lat, lon, radius }) => `https://api.adsb.lol/v2/point/${lat}/${lon}/${radius}`,
     list: (body) => body.ac ?? body.aircraft,
+  },
+  {
+    name: 'adsb.fi',
+    url: ({ lat, lon, radius }) => `https://opendata.adsb.fi/api/v2/lat/${lat}/lon/${lon}/dist/${radius}`,
+    list: (body) => body.aircraft ?? body.ac,
   },
 ];
 
@@ -57,7 +59,10 @@ async function fetchTraffic({ lat, lon, radius }) {
         headers: { Accept: 'application/json', 'User-Agent': 'tinymel-edge/0.1' },
         cf: { cacheTtl: 0 },
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const detail = (await res.text()).replace(/\s+/g, ' ').slice(0, 120);
+        throw new Error(`HTTP ${res.status} ${detail}`);
+      }
       const body = await res.json();
       const list = source.list(body);
       if (!Array.isArray(list)) throw new Error('unexpected payload shape');
@@ -65,6 +70,8 @@ async function fetchTraffic({ lat, lon, radius }) {
         source: source.name,
         generated: Date.now(),
         count: list.length,
+        // Diagnostics for sources that were skipped; harmless to clients.
+        upstreamErrors: errors,
         aircraft: list.filter((a) => Number.isFinite(a.lat) && Number.isFinite(a.lon)).map(toView),
       };
     } catch (err) {
