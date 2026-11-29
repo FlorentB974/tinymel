@@ -94,8 +94,8 @@ npm run airport      # queries Overpass for YMML runway + apron ways
 ```
 
 Runway centrelines and apron outlines come from OSM and are © OpenStreetMap
-contributors (ODbL). Everything else in this project is yours to do as you like
-with.
+contributors (ODbL) — the code is MIT, the database keeps its own terms. See
+[NOTICE](NOTICE).
 
 ## Deploying
 
@@ -156,3 +156,13 @@ feed (5-minute floor — no longer live).
 - No aircraft "details" enrichment beyond what the feed carries (no route or
   schedule data).
 - Browsers without `backdrop-filter` get flat (unblurred) panels — cosmetic only.
+
+## License
+
+Code is [MIT](LICENSE) © 2026 Thomas Wostyn — use it, fork it, ship it.
+
+Two carve-outs, spelled out in [NOTICE](NOTICE): `public/airport.json` stays
+under ODbL (it is derived from OpenStreetMap), and live traffic is fetched from
+adsb.fi / adsb.lol under their terms rather than redistributed here. Basemap
+imagery is Esri's, displayed with attribution; screenshots in `docs/` are
+documentation of the running app.

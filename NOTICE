@@ -1,0 +1,32 @@
+tinymel
+Copyright (c) 2026 Thomas Wostyn
+Licensed under the MIT License — see LICENSE.
+
+This notice covers material in the repository that is not covered by the MIT
+license above.
+
+1. Airport geometry — public/airport.json
+   Runway centrelines and apron outlines are derived from OpenStreetMap data
+   via the Overpass API, and remain © OpenStreetMap contributors, licensed
+   under the Open Database License (ODbL) 1.0:
+   https://www.openstreetmap.org/copyright
+   https://opendatacommons.org/licenses/odbl/1-0/
+   Redistributing this database, or a modified version of it, carries the
+   ODbL's attribution and share-alike obligations. The MIT license applies to
+   the code that fetches and renders it, not to the database itself.
+
+2. Live traffic data
+   Aircraft positions are fetched at runtime from adsb.fi and adsb.lol and are
+   not redistributed here. Their terms apply to any use of that data:
+   https://adsb.fi  ·  https://adsb.lol
+
+3. Basemaps and screenshots — docs/*.jpg
+   Map imagery is displayed through Esri's tile services (World Imagery, World
+   Dark Gray Canvas) and attributed on the map: "Imagery © Esri, Maxar,
+   Earthstar Geographics" / "Basemap © Esri, HERE, Garmin, © OpenStreetMap
+   contributors". No tile imagery is redistributed; the screenshots in docs/
+   are documentation of the running app and keep that attribution visible.
+
+4. Third-party front-end libraries
+   Leaflet (https://leafletjs.com) is loaded from a CDN under the BSD-2-Clause
+   license and is not bundled in this repository.

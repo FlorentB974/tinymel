@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "A super simple live aircraft viewer for Melbourne Airport (YMML)",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "start": "node server.js",
