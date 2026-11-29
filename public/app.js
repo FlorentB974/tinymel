@@ -26,7 +26,7 @@ const $ = (id) => document.getElementById(id);
 const metaContent = (name) => document.querySelector(`meta[name="${name}"]`)?.content?.trim() ?? '';
 const apiBase = (raw) => (raw ? `${raw.replace(/\/+$/, '')}/` : '');
 const API_PRIMARY = apiBase(metaContent('tinymel-api'));
-const API_BASES = API_PRIMARY ? [API_PRIMARY, apiBase(metaContent('tinymel-api-fallback'))].filter(Boolean) : [''];
+const META_BASES = API_PRIMARY ? [API_PRIMARY, apiBase(metaContent('tinymel-api-fallback'))].filter(Boolean) : [''];
 const hostLabel = (base) => {
   if (!base) return location.host;
   try {
@@ -38,6 +38,7 @@ const hostLabel = (base) => {
 const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const state = {
+  apiBases: META_BASES,
   planes: new Map(),
   selected: null,
   showGround: true,
@@ -472,12 +473,25 @@ async function fetchTraffic(base) {
   }
 }
 
+/* If a tinymel server is serving this page (npm start), it can proxy for us —
+   that keeps localhost and LAN dev working without touching the hosted CORS. */
+async function resolveApiBases() {
+  try {
+    const res = await fetch('api/meta', { cache: 'no-store' });
+    if (!res.ok) return META_BASES;
+    const meta = await res.json();
+    return meta?.icao ? [''] : META_BASES;
+  } catch {
+    return META_BASES;
+  }
+}
+
 async function poll() {
   try {
     let payload = null;
     let lastErr = null;
 
-    for (const base of API_BASES) {
+    for (const base of state.apiBases) {
       try {
         payload = await fetchTraffic(base);
         $('source').title = hostLabel(base);
@@ -612,4 +626,8 @@ map.on('zoomend', () => {
 
 requestAnimationFrame(frame);
 setBasemap('imagery');
-poll();
+
+(async () => {
+  state.apiBases = await resolveApiBases();
+  poll();
+})();
