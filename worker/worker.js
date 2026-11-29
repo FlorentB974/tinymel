@@ -1,0 +1,141 @@
+// tinymel edge proxy — lets the *static* front end (e.g. GitHub Pages) read the
+// ADS-B feeds, which send no CORS headers of their own.
+//
+//   GET /api/aircraft?radius=15   →  same JSON shape as server.js
+//
+// Deploy:  npx wrangler deploy worker/worker.js --name tinymel-api
+// Then set the front-end's API base:
+//   <meta name="tinymel-api" content="https://tinymel-api.<you>.workers.dev/">
+
+const AIRPORT = { lat: -37.6733, lon: 144.8433 };
+
+// adsb.fi asks for <= 1 req/s; the edge cache means all visitors share the cost.
+const CACHE_SECONDS = 2;
+
+const SOURCES = [
+  {
+    name: 'adsb.fi',
+    url: ({ lat, lon, radius }) => `https://opendata.adsb.fi/api/v2/lat/${lat}/lon/${lon}/dist/${radius}`,
+    list: (body) => body.aircraft ?? body.ac,
+  },
+  {
+    name: 'adsb.lol',
+    url: ({ lat, lon, radius }) => `https://api.adsb.lol/v2/point/${lat}/${lon}/${radius}`,
+    list: (body) => body.ac ?? body.aircraft,
+  },
+];
+
+/** Mirrors toView() in server.js — keep the two in sync. */
+function toView(a) {
+  const ground = a.alt_baro === 'ground' || a.alt_geom === 'ground' || a.on_ground === true;
+  return {
+    hex: a.hex,
+    flight: typeof a.flight === 'string' ? a.flight.trim().replace(/@+$/, '') : '',
+    reg: a.r ?? a.registration ?? '',
+    type: a.t ?? '',
+    desc: a.desc ?? '',
+    operator: a.ownOp ?? '',
+    lat: a.lat,
+    lon: a.lon,
+    alt: ground ? 0 : typeof a.alt_baro === 'number' ? a.alt_baro : null,
+    ground,
+    altGeom: typeof a.alt_geom === 'number' ? a.alt_geom : null,
+    gs: typeof a.gs === 'number' ? a.gs : null,
+    track: typeof a.track === 'number' ? a.track : null,
+    vs: typeof a.baro_rate === 'number' ? a.baro_rate : typeof a.geom_rate === 'number' ? a.geom_rate : null,
+    squawk: a.squawk ?? '',
+    category: a.category ?? '',
+    seen: typeof a.seen_pos === 'number' ? a.seen_pos : null,
+  };
+}
+
+async function fetchTraffic({ lat, lon, radius }) {
+  const errors = [];
+  for (const source of SOURCES) {
+    try {
+      const res = await fetch(source.url({ lat, lon, radius }), {
+        headers: { Accept: 'application/json', 'User-Agent': 'tinymel-edge/0.1' },
+        cf: { cacheTtl: 0 },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const body = await res.json();
+      const list = source.list(body);
+      if (!Array.isArray(list)) throw new Error('unexpected payload shape');
+      return {
+        source: source.name,
+        generated: Date.now(),
+        count: list.length,
+        aircraft: list.filter((a) => Number.isFinite(a.lat) && Number.isFinite(a.lon)).map(toView),
+      };
+    } catch (err) {
+      errors.push(`${source.name}: ${err.message}`);
+    }
+  }
+  throw new Error(`all upstreams failed — ${errors.join('; ')}`);
+}
+
+function json(body, status, origin, extra = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      'Cache-Control': 'no-store',
+      ...extra,
+    },
+  });
+}
+
+export default {
+  async fetch(request, env = {}, ctx = {}) {
+    const url = new URL(request.url);
+    const origin = env.ALLOWED_ORIGIN ?? '*';
+
+    if (request.method === 'OPTIONS') {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          'Access-Control-Allow-Origin': origin,
+          'Access-Control-Allow-Methods': 'GET, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type',
+          'Access-Control-Max-Age': '86400',
+        },
+      });
+    }
+
+    if (url.pathname === '/') {
+      return json({ ok: true, icao: 'YMML', endpoint: '/api/aircraft?radius=15' }, 200, origin);
+    }
+
+    if (url.pathname !== '/api/aircraft') return json({ error: 'not found' }, 404, origin);
+
+    const radius = Math.min(Math.max(Number(url.searchParams.get('radius')) || 15, 1), 250);
+    const key = `https://tinymel.internal/aircraft/${radius}`;
+
+    // Shared edge cache: one upstream call per CACHE_SECONDS, not one per visitor.
+    const canCache = typeof caches !== 'undefined';
+    if (canCache) {
+      const hit = await caches.default.match(key);
+      if (hit) return json(await hit.json(), 200, origin, { 'X-Tinymel-Cache': 'hit' });
+    }
+
+    try {
+      const payload = await fetchTraffic({ ...AIRPORT, radius });
+      if (canCache) {
+        const put = caches.default.put(
+          key,
+          new Response(JSON.stringify(payload), {
+            headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${CACHE_SECONDS}` },
+          }),
+        );
+        if (ctx.waitUntil) ctx.waitUntil(put);
+        else await put;
+      }
+      return json(payload, 200, origin, { 'X-Tinymel-Cache': 'miss' });
+    } catch (err) {
+      return json({ error: err.message }, 502, origin);
+    }
+  },
+};

@@ -1,0 +1,15 @@
+{
+  "name": "tinymel",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A super simple live aircraft viewer for Melbourne Airport (YMML)",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "airport": "node scripts/fetch-airport.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

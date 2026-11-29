@@ -1,0 +1,7 @@
+name = "tinymel-api"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# Lock this to your Pages origin in production, e.g. "https://you.github.io".
+[vars]
+ALLOWED_ORIGIN = "*"
