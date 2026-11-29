@@ -16,6 +16,8 @@ const RADIUS_NM = Number(process.env.RADIUS_NM ?? 15);
 // Upstreams: opendata.adsb.fi asks for <=1 req/s, api.adsb.lol allows ~500/day.
 // A server-side cache plus a >=2s floor keeps us polite with a 5s client poll.
 const CACHE_MS = Number(process.env.CACHE_MS ?? 2000);
+// Set this to the Pages origin when the front end is hosted elsewhere.
+const ALLOWED_ORIGIN = (process.env.ALLOWED_ORIGIN ?? '*').trim();
 
 const SOURCES = [
   {
@@ -92,6 +94,8 @@ async function fetchUpstream(radius) {
         source: source.name,
         generated: Date.now(),
         count: aircraft.length,
+        // Diagnostics for skipped sources; clients ignore it.
+        upstreamErrors: errors,
         aircraft,
       };
     } catch (err) {
@@ -118,8 +122,22 @@ function getTraffic(radius) {
   return cache.inflight;
 }
 
+function corsHeaders() {
+  return {
+    'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Max-Age': '86400',
+    ...(ALLOWED_ORIGIN === '*' ? {} : { Vary: 'Origin' }),
+  };
+}
+
 function send(res, status, body, headers = {}) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers });
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    ...corsHeaders(),
+    ...headers,
+  });
   res.end(typeof body === 'string' ? body : JSON.stringify(body));
 }
 
@@ -147,6 +165,15 @@ async function serveStatic(req, res, pathname) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host ?? 'localhost'}`);
 
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, corsHeaders());
+    return res.end();
+  }
+
+  if (url.pathname === '/healthz') {
+    return send(res, 200, { ok: true, aircraft: cache.payload?.count ?? 0, ageMs: cache.at ? Date.now() - cache.at : null });
+  }
+
   if (url.pathname === '/api/aircraft') {
     const radius = Math.min(Math.max(Number(url.searchParams.get('radius')) || RADIUS_NM, 1), 250);
     try {
@@ -171,5 +198,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`tinymel  →  http://localhost:${PORT}  (${AIRPORT.icao}, r=${RADIUS_NM}nm)`);
+  console.log(
+    `tinymel  →  http://localhost:${PORT}  (${AIRPORT.icao}, r=${RADIUS_NM}nm, CORS ${ALLOWED_ORIGIN})`,
+  );
 });
