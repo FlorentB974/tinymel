@@ -1,8 +1,12 @@
 /* tinymel — live YMML traffic viewer.
    The front end is deliberately dependency-light: Leaflet + plain JS. */
 
+import { aircraftArtwork, renderAircraft } from './aircraft-art.js';
+import { makeAirportScene, miniatureAircraftCamera, miniatureHeading, miniatureProjection, pixelsPerMetre } from './airport-scene.js';
+
 const CFG = {
   center: [-37.6733, 144.8433],
+  airportBounds: [[-37.6877, 144.8197], [-37.6513, 144.8554]],
   refreshMs: 5000,
   radiusNm: 15,
   trailMax: 40,
@@ -11,13 +15,11 @@ const CFG = {
 
 const BAND = { GROUND: 'b-ground', LOW: 'b-low', MID: 'b-mid', HIGH: 'b-high' };
 const BAND_COLOR = {
-  [BAND.GROUND]: '#f0b32a',
-  [BAND.LOW]: '#55d67f',
-  [BAND.MID]: '#4cc4e0',
-  [BAND.HIGH]: '#c9d6dd',
+  [BAND.GROUND]: '#aa5808',
+  [BAND.LOW]: '#38743a',
+  [BAND.MID]: '#1b6886',
+  [BAND.HIGH]: '#694790',
 };
-
-const PLANE_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="rgba(3,10,14,.85)" stroke-width=".7" stroke-linejoin="round" d="M12 1.8l2 6.6 7.6 4.1v1.9l-7.6-1.6v4.6l2.4 1.9v1.7L12 19.9l-4.4 1.1v-1.7l2.4-1.9v-4.6l-7.6 1.6v-1.9l7.6-4.1z"/></svg>`;
 
 const $ = (id) => document.getElementById(id);
 
@@ -49,20 +51,119 @@ const state = {
   paused: false,
   timer: null,
 };
+let showAircraftDetail = false;
 
 /* ------------------------------------------------------------------ map */
 
+const miniatureCrs = miniatureProjection(L);
 const map = L.map('map', {
+  crs: miniatureCrs,
   center: CFG.center,
   zoom: 13.5,
-  zoomSnap: 0.5,
+  minZoom: 9,
+  maxZoom: 19,
+  zoomSnap: 0,
   zoomDelta: 0.5,
-  wheelPxPerZoomLevel: 90,
+  scrollWheelZoom: false,
+  doubleClickZoom: false,
   zoomControl: false,
 });
 
 map.attributionControl.setPrefix('');
-L.control.zoom({ position: 'bottomright' }).addTo(map);
+map.createPane('scenery').style.zIndex = 250;
+
+// Drive Leaflet's zoom lifecycle continuously so the scenery and aircraft share
+// every intermediate frame. The scene renderer redraws its detail on moveend.
+function makeCameraZoom() {
+  let zooming = null;
+  let request = 0;
+  let finishTimer = 0;
+
+  function stop() {
+    if (!zooming) return;
+    cancelAnimationFrame(request);
+    clearTimeout(finishTimer);
+    request = 0;
+    zooming = null;
+    map._moveEnd(true);
+  }
+
+  function animate(time) {
+    request = 0;
+    const { target, position, location, previous, direct } = zooming;
+    const current = map.getZoom();
+    const remaining = target - current;
+    const fraction = 1 - Math.exp(-Math.min(time - previous, 64) / 35);
+    const zoom = direct || Math.abs(remaining) < 0.003 ? target : current + remaining * fraction;
+    const offset = position.subtract(map.getSize().divideBy(2));
+    const center = map.unproject(map.project(location, zoom).subtract(offset), zoom);
+    map._move(center, zoom, { pinch: true });
+    if (direct) return;
+    if (zoom === target) {
+      stop();
+    } else {
+      zooming.previous = time;
+      request = requestAnimationFrame(animate);
+    }
+  }
+
+  function change(delta, position = map.getSize().divideBy(2), direct = false) {
+    if (map._animatingZoom || !delta) return;
+    const origin = zooming?.target ?? map.getZoom();
+    const target = Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), origin + delta));
+    if (target === origin) return;
+    if (prefersReduced) {
+      map.setZoomAround(position, target, { animate: false });
+      return;
+    }
+    const alreadyZooming = Boolean(zooming);
+    if (!alreadyZooming) map._stop();
+    const location = zooming?.position.equals(position) ? zooming.location : map.containerPointToLatLng(position);
+    zooming = { target, position, direct, location, previous: performance.now() };
+    if (!alreadyZooming) {
+      map._moveStart(true);
+    }
+    clearTimeout(finishTimer);
+    if (direct) finishTimer = setTimeout(stop, 110);
+    if (!request) request = requestAnimationFrame(animate);
+  }
+
+  L.DomEvent.on(map.getContainer(), 'wheel', (event) => {
+    L.DomEvent.stop(event);
+    const pixels = event.deltaMode === 0 ? -event.deltaY : L.DomEvent.getWheelDelta(event);
+    change(pixels / (event.ctrlKey ? 70 : 145), map.mouseEventToContainerPoint(event), true);
+  });
+  map.on('dblclick', (event) => change(event.originalEvent.shiftKey ? -0.65 : 0.65, event.containerPoint));
+  map.on('mousedown touchstart keydown', stop);
+  return { change, stop };
+}
+
+const cameraZoom = makeCameraZoom();
+
+function centreAirport() {
+  cameraZoom.stop();
+  const referenceZoom = 15.5;
+  const bounds = L.latLngBounds(CFG.airportBounds);
+  const corners = [bounds.getNorthWest(), bounds.getNorthEast(), bounds.getSouthEast(), bounds.getSouthWest()];
+  const projected = L.bounds(corners.map((corner) => map.project(corner, referenceZoom)));
+  const size = map.getSize();
+  const footprint = projected.getSize();
+  const scale = Math.min(1, (size.x - (size.x < 600 ? 38 : 90)) / footprint.x, (size.y - 100) / footprint.y);
+  const fittedZoom = map.getScaleZoom(Math.max(0.01, scale), referenceZoom);
+  map.setView(map.unproject(projected.getCenter(), referenceZoom), fittedZoom, { animate: false });
+}
+
+function updateZoomControls() {
+  const zoom = map.getZoom();
+  $('zoom-in').disabled = zoom >= map.getMaxZoom();
+  $('zoom-out').disabled = zoom <= map.getMinZoom();
+  $('map').style.setProperty('--metre-size', `${pixelsPerMetre(zoom)}px`);
+}
+
+$('zoom-in').addEventListener('click', () => cameraZoom.change(0.65));
+$('zoom-out').addEventListener('click', () => cameraZoom.change(-0.65));
+$('reset-camera').addEventListener('click', centreAirport);
+map.on('zoom', updateZoomControls);
 
 /* Basemaps, both keyless: Esri imagery, or Esri's dark canvas + labels. */
 const BASEMAPS = {
@@ -86,17 +187,49 @@ const BASEMAPS = {
 
 let basemap = null;
 let labelLayer = null;
-let basemapKey = 'imagery';
+let scenery = null;
+let standLines = [];
+let basemapKey = 'illustrated';
+let sceneryFailed = false;
+
+const airportLayer = L.layerGroup([], {
+  attribution: 'Airport geometry © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+});
+const sceneLabels = L.layerGroup();
+const trailLayer = L.layerGroup().addTo(map);
 
 function setBasemap(key) {
+  cameraZoom.stop();
   basemapKey = key;
-  const def = BASEMAPS[key];
-  if (basemap) map.removeLayer(basemap);
-  if (labelLayer) {
-    map.removeLayer(labelLayer);
-    labelLayer = null;
+  $('map').dataset.basemap = key;
+  basemap?.remove();
+  labelLayer?.remove();
+  scenery?.remove();
+  airportLayer.remove();
+  sceneLabels.remove();
+  basemap = labelLayer = null;
+  const projection = key === 'illustrated' ? miniatureCrs : L.CRS.EPSG3857;
+  if (map.options.crs !== projection) {
+    const center = map.getCenter();
+    map.options.crs = projection;
+    map.setView(center, map.getZoom(), { reset: true });
+    for (const plane of state.planes.values()) drawPlane(plane);
+  }
+  const north = key === 'illustrated' ? miniatureHeading(0) : 0;
+  document.querySelector('.compass').style.setProperty('--north-angle', `${north}deg`);
+
+  if (key === 'illustrated') {
+    if (scenery) {
+      scenery.addTo(map);
+      updateSceneLabels();
+    } else {
+      airportLayer.addTo(map);
+    }
+    return;
   }
 
+  const def = BASEMAPS[key];
+  airportLayer.addTo(map);
   basemap = L.tileLayer(def.url, def.options).addTo(map);
   basemap.setZIndex(0);
 
@@ -105,9 +238,6 @@ function setBasemap(key) {
     labelLayer.setZIndex(1);
   }
 }
-
-const airportLayer = L.layerGroup().addTo(map);
-const trailLayer = L.layerGroup().addTo(map);
 
 /* The range ring is the area we actually query, so the edge is honest. */
 L.circle(CFG.center, {
@@ -120,18 +250,68 @@ L.circle(CFG.center, {
 }).addTo(map);
 
 async function loadAirport() {
+  const airportPromise = fetch('airport.json', { cache: 'no-cache' }).then(readJson);
+  const scenePromise = fetch('scene.json').then(readJson);
   try {
-    const res = await fetch('airport.json', { cache: 'no-cache' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    drawAirport(await res.json());
+    const [airport, scene] = await Promise.all([airportPromise.then((geometry) => {
+      drawAirport(geometry);
+      return geometry;
+    }), scenePromise]);
+    scenery = makeAirportScene(L, airport, scene, miniatureCrs);
+    standLines = scene.stands;
+    for (const plane of state.planes.values()) {
+      if (plane.heading !== null) continue;
+      plane.standHeading = parkingHeading(plane.data);
+      drawPlane(plane);
+    }
+    placeSceneLabels();
+    if (basemapKey === 'illustrated') setBasemap(basemapKey);
   } catch (err) {
-    console.warn('airport.json unavailable:', err.message);
+    console.warn('Miniature map unavailable:', err.message);
+    sceneryFailed = true;
+    $('basemap').querySelector('[value="illustrated"]').disabled = true;
+    if (basemapKey === 'illustrated') {
+      $('basemap').value = 'imagery';
+      setBasemap('imagery');
+    }
+    renderBanner();
   }
+}
+
+function readJson(res) {
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+function placeSceneLabels() {
+  const labels = [
+    { at: [-37.6458, 144.8238], text: 'Oaklands Junction' },
+    { at: [-37.6777, 144.8099], text: 'Maribyrnong River' },
+    { at: [-37.6814, 144.8742], text: 'Tullamarine' },
+  ];
+  for (const { at, text } of labels) addAirportLabel(sceneLabels, at, text);
+}
+
+function addAirportLabel(layer, at, text, type = '') {
+  L.marker(at, {
+    interactive: false,
+    keyboard: false,
+    icon: L.divIcon({
+      className: 'airport-label',
+      html: `<span class="${type}" aria-hidden="true">${esc(text)}</span>`,
+      iconSize: [0, 0],
+    }),
+  }).addTo(layer);
+}
+
+function updateSceneLabels() {
+  if (basemapKey === 'illustrated' && scenery && map.getZoom() >= 13.5) sceneLabels.addTo(map);
+  else sceneLabels.remove();
 }
 
 function drawAirport(airport) {
   for (const apron of airport.aprons ?? []) {
-    L.polyline(apron, {
+    L.polygon(apron, {
       color: '#243139',
       weight: 1,
       opacity: 0.8,
@@ -157,10 +337,7 @@ function drawAirport(airport) {
     }).addTo(airportLayer);
 
     const mid = rwy.line[Math.floor(rwy.line.length / 2)];
-    L.marker(mid, {
-      interactive: false,
-      icon: L.divIcon({ className: 'rwy-label', html: `<span>${rwy.ref}</span>`, iconSize: [1, 1] }),
-    }).addTo(airportLayer);
+    addAirportLabel(airportLayer, mid, rwy.ref, 'runway-label');
   }
 }
 
@@ -172,15 +349,17 @@ const esc = (s) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
 
+const isGround = (d) => d.ground || d.alt === 0;
+
 function band(d) {
-  if (d.ground || d.alt === 0) return BAND.GROUND;
+  if (isGround(d)) return BAND.GROUND;
   if (d.alt == null) return BAND.MID;
   if (d.alt < 5000) return BAND.LOW;
   if (d.alt < 15000) return BAND.MID;
   return BAND.HIGH;
 }
 
-const fmtAlt = (d) => (d.ground ? 'GND' : d.alt == null ? '—' : `${Math.round(d.alt).toLocaleString('en-AU')} ft`);
+const fmtAlt = (d) => (isGround(d) ? 'GND' : d.alt == null ? '—' : `${Math.round(d.alt).toLocaleString('en-AU')} ft`);
 const fmtGs = (d) => (d.gs == null ? '—' : `${Math.round(d.gs)} kt`);
 const fmtVs = (d) => (d.vs == null ? '—' : `${d.vs > 0 ? '+' : ''}${Math.round(d.vs / 50) * 50} fpm`);
 const callSign = (d) => d.flight || d.reg || d.hex.toUpperCase();
@@ -202,24 +381,85 @@ function popupHtml(d) {
     <a class="pop-link" href="https://globe.adsb.fi/?icao=${encodeURIComponent(d.hex)}" target="_blank" rel="noopener">history ↗</a>`;
 }
 
-const wrap360 = (t) => ((t % 360) + 360) % 360;
-const trackDelta = (from, to) => ((to - from + 540) % 360) - 180;
+const wrap360 = (angle) => ((angle % 360) + 360) % 360;
+const headingDelta = (from, to) => wrap360(to - from + 180) - 180;
+const reportedHeading = (d) => d.heading ?? d.track ?? null;
+
+function drawPlane(p) {
+  if (!p.art) return;
+  const detail = showAircraftDetail;
+  const step = detail ? 3 : 7.5;
+  const heading = p.disp.heading ?? p.standHeading;
+  const bearing = heading === null ? null : wrap360(Math.round(heading / step) * step);
+  const key = `${basemapKey}/${detail}/${bearing}`;
+  if (p.viewKey === key) return;
+  p.viewKey = key;
+  if (bearing === null) {
+    // The head-on view shows the aircraft without implying a map bearing.
+    renderAircraft(p.canvas, p.art, { heading: 180, pitch: 0, detail });
+    return;
+  }
+  const camera = basemapKey === 'illustrated' ? miniatureAircraftCamera(bearing) : { heading: bearing, pitch: 1 };
+  renderAircraft(p.canvas, p.art, { ...camera, detail });
+}
+
+function offsetMetres(a, b) {
+  const north = (b.lat - a.lat) * 111320;
+  const east = (b.lon - a.lon) * 111320 * Math.cos((a.lat * Math.PI) / 180);
+  return { east, north };
+}
 
 function metresBetween(a, b) {
-  const dy = (b.lat - a.lat) * 111320;
-  const dx = (b.lon - a.lon) * 111320 * Math.cos((a.lat * Math.PI) / 180);
-  return Math.hypot(dx, dy);
+  const { east, north } = offsetMetres(a, b);
+  return Math.hypot(east, north);
+}
+
+function movementHeading(a, b) {
+  if (b.gs === 0) return null;
+  const { east, north } = offsetMetres(a, b);
+  const distance = Math.hypot(east, north);
+  // Ignore position jitter and large jumps between reports.
+  if (distance < 15 || distance >= 15000) return null;
+  return wrap360(Math.atan2(east, north) * 180 / Math.PI);
+}
+
+function parkingHeading(d) {
+  if (!isGround(d) || d.gs > 2) return null;
+  let nearest = 40;
+  let heading = null;
+  for (const line of standLines) {
+    const [lat, lon] = line.at(-1);
+    const stop = { lat, lon };
+    const { east, north } = offsetMetres(stop, d);
+    const distance = Math.hypot(east, north);
+    if (distance >= nearest) continue;
+
+    // Match the aircraft to the end of a stand's lead-in line.
+    const [approachLat, approachLon] = line.at(-2);
+    const approach = offsetMetres({ lat: approachLat, lon: approachLon }, stop);
+    const length = Math.hypot(approach.east, approach.north);
+    if (length < 1) continue;
+    const ahead = (east * approach.east + north * approach.north) / length;
+    const across = (east * approach.north - north * approach.east) / length;
+    if (ahead > 12 || Math.abs(across) > 12) continue;
+
+    nearest = distance;
+    heading = wrap360(Math.atan2(approach.east, approach.north) * 180 / Math.PI);
+  }
+  return heading;
 }
 
 /* -------------------------------------------------------------- planes */
 
 function createPlane(d) {
+  const heading = reportedHeading(d);
   const marker = L.marker([d.lat, d.lon], {
     icon: L.divIcon({
       className: 'ac-wrap',
-      html: `<div class="ac"><div class="rot">${PLANE_SVG}</div><span class="tag"></span></div>`,
-      iconSize: [28, 28],
-      iconAnchor: [14, 14],
+      html: '<div class="ac"><canvas width="96" height="96" aria-hidden="true"></canvas><span class="tag"></span></div>',
+      iconSize: [34, 34],
+      iconAnchor: [17, 17],
+      popupAnchor: [0, -16],
     }),
     keyboard: false,
     riseOnHover: true,
@@ -232,11 +472,15 @@ function createPlane(d) {
     data: d,
     marker,
     el,
-    rot: el.querySelector('.rot'),
+    canvas: el.querySelector('canvas'),
+    art: null,
+    viewKey: '',
     tag: el.querySelector('.tag'),
-    trail: CFG.showTrails ? [[d.lat, d.lon]] : [],
+    trail: state.showTrails ? [[d.lat, d.lon]] : [],
     trailLine: null,
-    disp: { lat: d.lat, lon: d.lon, track: d.track ?? 0 },
+    heading,
+    standHeading: heading === null ? parkingHeading(d) : null,
+    disp: { lat: d.lat, lon: d.lon, heading },
     anim: null,
     missed: 0,
     band: null,
@@ -266,6 +510,14 @@ function createPlane(d) {
 function paint(p) {
   const d = p.data;
   const b = band(d);
+  const art = aircraftArtwork(d);
+  if (p.art !== art) {
+    p.art = art;
+    p.viewKey = '';
+    p.el.style.setProperty('--aircraft-metres', art.metres);
+    p.el.classList.toggle('is-vehicle', art.family === 'vehicle');
+  }
+  drawPlane(p);
 
   if (p.band !== b) {
     if (p.band) p.el.classList.remove(p.band);
@@ -276,21 +528,23 @@ function paint(p) {
 
   const name = d.flight || d.reg;
   // Flight levels only above the transition layer; below that, plain feet.
-  const alt = d.ground
-    ? 'GND'
-    : d.alt == null
-      ? ''
-      : d.alt >= 10000
-        ? `FL${String(Math.round(d.alt / 100)).padStart(3, '0')}`
-        : `${Math.round(d.alt / 100) * 100}`;
-  p.tag.innerHTML = name ? `${esc(name)}<span class="a">${alt}</span>` : '';
-  p.tag.classList.toggle(
-    'is-hidden',
-    !state.showLabels || (map.getZoom() < 12.5) || (!state.showGround && d.ground),
-  );
-  p.el.style.display = !state.showGround && d.ground ? 'none' : '';
+  const alt = isGround(d) || d.alt == null
+    ? ''
+    : d.alt >= 10000
+      ? `FL${String(Math.round(d.alt / 100)).padStart(3, '0')}`
+      : `${Math.round(d.alt / 100) * 100}`;
+  const tag = name ? `${esc(name)}${alt ? `<span class="a">${alt}</span>` : ''}` : '';
+  if (p.tag.innerHTML !== tag) p.tag.innerHTML = tag;
+  const hidden = !state.showGround && isGround(d);
+  updateLabelVisibility(p);
+  p.el.style.display = hidden ? 'none' : '';
+  p.marker.getElement().style.pointerEvents = hidden ? 'none' : '';
 
   p.marker.setPopupContent(popupHtml(d));
+}
+
+function updateLabelVisibility(p) {
+  p.tag.classList.toggle('is-hidden', !state.showLabels || map.getZoom() < 12.5 || (!state.showGround && isGround(p.data)));
 }
 
 function updateTrail(p) {
@@ -308,7 +562,7 @@ function updateTrail(p) {
     p.trailLine = L.polyline(p.trail, {
       color: BAND_COLOR[p.band],
       weight: 1.2,
-      opacity: 0.4,
+      opacity: 0.65,
       interactive: false,
     }).addTo(trailLayer);
   } else {
@@ -327,8 +581,10 @@ function upsert(d) {
 
   const p = existing;
   const jump = metresBetween(p.disp, d);
-  const fromTrack = p.disp.track ?? 0;
-  const toTrack = d.track ?? fromTrack;
+  p.heading = reportedHeading(d) ?? movementHeading(p.data, d) ?? p.heading;
+  p.standHeading = p.heading === null ? parkingHeading(d) : null;
+  p.disp.heading ??= p.heading;
+  const fromHeading = p.disp.heading;
   const animate = !prefersReduced && jump < 15000;
 
   p.data = d;
@@ -338,15 +594,19 @@ function upsert(d) {
   if (animate) {
     p.anim = {
       from: { ...p.disp },
-      to: { lat: d.lat, lon: d.lon, track: fromTrack + trackDelta(fromTrack, toTrack) },
+      to: {
+        lat: d.lat,
+        lon: d.lon,
+        heading: fromHeading === null ? null : fromHeading + headingDelta(fromHeading, p.heading),
+      },
       start: now,
       dur: CFG.refreshMs,
     };
   } else {
     p.anim = null;
-    p.disp = { lat: d.lat, lon: d.lon, track: wrap360(toTrack) };
+    p.disp = { lat: d.lat, lon: d.lon, heading: p.heading };
     p.marker.setLatLng([d.lat, d.lon]);
-    p.rot.style.transform = `rotate(${wrap360(toTrack)}deg)`;
+    drawPlane(p);
   }
 
   paint(p);
@@ -374,15 +634,17 @@ function frame(ts) {
     const a = p.anim;
     if (!a) continue;
     const k = Math.min(1, (ts - a.start) / a.dur);
-    const track = a.from.track + (a.to.track - a.from.track) * k;
+    const heading = a.from.heading === null
+      ? null
+      : wrap360(a.from.heading + (a.to.heading - a.from.heading) * k);
 
     p.disp = {
       lat: a.from.lat + (a.to.lat - a.from.lat) * k,
       lon: a.from.lon + (a.to.lon - a.from.lon) * k,
-      track,
+      heading,
     };
     p.marker.setLatLng([p.disp.lat, p.disp.lon]);
-    p.rot.style.transform = `rotate(${track}deg)`;
+    drawPlane(p);
     if (k === 1) p.anim = null;
   }
   requestAnimationFrame(frame);
@@ -392,72 +654,95 @@ function frame(ts) {
 
 function sortedPlanes() {
   return [...state.planes.values()]
-    .filter((p) => state.showGround || !p.data.ground)
+    .filter((p) => state.showGround || !isGround(p.data))
     .sort(
       (a, b) =>
-        Number(b.data.ground) - Number(a.data.ground) ||
+        Number(isGround(b.data)) - Number(isGround(a.data)) ||
         (a.data.alt ?? 0) - (b.data.alt ?? 0) ||
         callSign(a.data).localeCompare(callSign(b.data)),
     );
 }
 
 function renderList() {
+  if ($('panel').hidden) return;
   const list = $('traffic-list');
   const planes = sortedPlanes();
   $('panel-sub').textContent = `${planes.length} in ${CFG.radiusNm} nm`;
 
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.hex : null;
   const scroll = list.scrollTop;
+  if (!planes.length) {
+    const message = state.error ? 'Flight feed unavailable.' : state.lastOk ? 'No aircraft to show.' : 'Waiting for aircraft…';
+    list.innerHTML = `<li class="empty">${message}</li>`;
+    if (focused) $('toggle-list').focus();
+    return;
+  }
   list.innerHTML = planes
     .slice(0, 60)
     .map(
       ({ data: d, band: b }) => `
-      <li class="${b}${d.hex === state.selected ? ' is-selected' : ''}" data-hex="${esc(d.hex)}">
-        <span class="cs">${esc(callSign(d))}</span>
-        <span class="num">${esc(fmtAlt(d))}</span>
-        <span class="meta">${esc([d.type, d.reg].filter(Boolean).join(' · ') || d.hex.toUpperCase())}</span>
-        <span class="num">${esc(fmtGs(d))}</span>
+      <li>
+        <button type="button" class="traffic-row ${b}" data-hex="${esc(d.hex)}" aria-current="${d.hex === state.selected}">
+          <span class="cs">${esc(callSign(d))}</span>
+          <span class="num">${esc(fmtAlt(d))}</span>
+          <span class="meta">${esc([d.type, d.reg].filter(Boolean).join(' · ') || d.hex.toUpperCase())}</span>
+          <span class="num">${esc(fmtGs(d))}</span>
+        </button>
       </li>`,
     )
     .join('');
   list.scrollTop = scroll;
+  if (focused) {
+    const row = [...list.querySelectorAll('button')].find((button) => button.dataset.hex === focused);
+    (row ?? $('toggle-list')).focus({ preventScroll: true });
+  }
 }
 
 $('traffic-list').addEventListener('click', (ev) => {
-  const li = ev.target.closest('li[data-hex]');
-  const p = li && state.planes.get(li.dataset.hex);
+  const row = ev.target.closest('button[data-hex]');
+  const p = row && state.planes.get(row.dataset.hex);
   if (!p) return;
-  state.selected = p.data.hex;
-  map.flyTo(p.marker.getLatLng(), Math.max(map.getZoom(), 14.5), { duration: 0.6 });
+  cameraZoom.stop();
+  if (matchMedia('(max-width: 560px)').matches) {
+    setListOpen(false);
+    $('toggle-list').focus();
+  }
+  map.setView(p.marker.getLatLng(), Math.max(map.getZoom(), 14.5), { animate: false });
   p.marker.openPopup();
-  renderList();
 });
 
 /* ---------------------------------------------------------------- poll */
 
 function setStatus(kind) {
   const dot = $('status-dot');
+  dot.classList.toggle('is-live', kind === 'ok');
   dot.classList.toggle('is-down', kind === 'down');
-  dot.classList.toggle('is-stale', kind === 'stale');
+  const text = { ok: 'Live feed', down: 'Feed offline', stale: 'Feed delayed' }[kind];
+  const status = $('status-text');
+  if (text && status.textContent !== text) status.textContent = text;
 }
 
-function showError(msg) {
-  state.error = msg;
+function renderBanner() {
   const banner = $('banner');
-  banner.textContent = msg;
-  banner.hidden = false;
-  setStatus('down');
-}
-
-function clearError() {
-  if (!state.error) return;
-  state.error = '';
-  $('banner').hidden = true;
+  const message = state.error || (sceneryFailed ? 'Miniature map unavailable. Satellite and dark maps are available.' : '');
+  if (banner.textContent !== message) banner.textContent = message;
+  banner.hidden = !message;
 }
 
 /** One attempt against one API host; short timeout so a cold host fails fast. */
 async function fetchTraffic(base) {
   const ctrl = new AbortController();
-  const timeout = setTimeout(() => ctrl.abort(), 6000);
+  const timeoutMs = 6000;
+  const deadline = performance.now() + timeoutMs;
+  let timeout = setTimeout(() => {
+    if (performance.now() - deadline > 50) {
+      // A stalled main thread can leave a healthy response queued behind this
+      // timer. Give that response a turn before aborting the request.
+      timeout = setTimeout(() => ctrl.abort(), 250);
+    } else {
+      ctrl.abort();
+    }
+  }, timeoutMs);
   try {
     const res = await fetch(`${base}api/aircraft?radius=${CFG.radiusNm}`, {
       signal: ctrl.signal,
@@ -497,7 +782,8 @@ async function poll() {
         $('source').title = hostLabel(base);
         break;
       } catch (err) {
-        lastErr = err.name === 'AbortError' ? new Error('timed out') : err;
+        const message = err.name === 'AbortError' ? 'request timed out' : err.message;
+        lastErr = new Error(`${hostLabel(base)}: ${message}`, { cause: err });
       }
     }
     if (!payload) throw lastErr ?? new Error('no API configured');
@@ -511,15 +797,19 @@ async function poll() {
     }
     sweep(seen);
 
-    state.lastOk = Date.now();
     $('count').textContent = state.planes.size;
-    $('source').textContent = payload.source ? `via ${payload.source}` : '';
-    setStatus('ok');
-    clearError();
+    $('source').textContent = payload.source ? `· ${payload.source}` : '';
+    if (!payload.stale) state.lastOk = Date.now();
+    setStatus(payload.stale ? 'stale' : 'ok');
+    state.error = payload.stale ? 'Showing the last reported positions. Retrying…' : '';
+    renderBanner();
     renderList();
   } catch (err) {
-    showError(`feed unavailable — ${err.message}`);
+    console.warn('Flight feed poll failed:', err);
+    state.error = 'Flight feed unavailable. Retrying…';
+    renderBanner();
     setStatus(state.lastOk ? 'stale' : 'down');
+    renderList();
   } finally {
     schedule();
   }
@@ -533,15 +823,15 @@ function schedule() {
 
 /* --------------------------------------------------------------- clock */
 
+const melbourneTime = new Intl.DateTimeFormat('en-AU', {
+  timeZone: 'Australia/Melbourne',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
 function tickClock() {
-  const time = new Intl.DateTimeFormat('en-AU', {
-    timeZone: 'Australia/Melbourne',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(new Date());
-  $('clock').textContent = `${time} MEL`;
+  $('clock').textContent = melbourneTime.format(new Date());
 }
 
 /* ------------------------------------------------------------- toggles */
@@ -550,7 +840,6 @@ function toggleChip(id, key, onChange) {
   const btn = $(id);
   btn.addEventListener('click', () => {
     state[key] = !state[key];
-    btn.classList.toggle('is-on', state[key]);
     btn.setAttribute('aria-pressed', String(state[key]));
     onChange?.();
   });
@@ -558,14 +847,14 @@ function toggleChip(id, key, onChange) {
 
 toggleChip('toggle-ground', 'showGround', () => {
   for (const p of state.planes.values()) {
-    if (!state.showGround) p.marker.closePopup();
+    if (!state.showGround && isGround(p.data)) p.marker.closePopup();
     paint(p);
   }
   renderList();
 });
 
 toggleChip('toggle-labels', 'showLabels', () => {
-  for (const p of state.planes.values()) paint(p);
+  for (const p of state.planes.values()) updateLabelVisibility(p);
 });
 
 toggleChip('toggle-trails', 'showTrails', () => {
@@ -583,23 +872,21 @@ toggleChip('toggle-trails', 'showTrails', () => {
   }
 });
 
-$('toggle-basemap').addEventListener('click', () => {
-  const btn = $('toggle-basemap');
-  const next = basemapKey === 'imagery' ? 'dark' : 'imagery';
-  setBasemap(next);
-  const on = next === 'dark';
-  btn.classList.toggle('is-on', on);
-  btn.setAttribute('aria-pressed', String(on));
+$('basemap').addEventListener('change', (ev) => {
+  setBasemap(ev.currentTarget.value);
 });
 
-$('toggle-list').addEventListener('click', () => {
-  const panel = $('panel');
-  const show = panel.hidden;
-  panel.hidden = !show;
-  const btn = $('toggle-list');
-  btn.classList.toggle('is-on', show);
-  btn.setAttribute('aria-pressed', String(show));
+function setListOpen(show) {
+  $('panel').hidden = !show;
+  $('toggle-list').setAttribute('aria-expanded', String(show));
   if (show) renderList();
+}
+
+$('toggle-list').addEventListener('click', () => setListOpen($('panel').hidden));
+$('panel').addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Escape') return;
+  setListOpen(false);
+  $('toggle-list').focus();
 });
 
 document.addEventListener('visibilitychange', () => {
@@ -621,11 +908,18 @@ setInterval(() => {
 }, 2000);
 
 map.on('zoomend', () => {
-  for (const p of state.planes.values()) paint(p);
+  showAircraftDetail = map.getZoom() >= 16.6;
+  for (const p of state.planes.values()) {
+    updateLabelVisibility(p);
+    drawPlane(p);
+  }
+  updateSceneLabels();
 });
 
 requestAnimationFrame(frame);
-setBasemap('imagery');
+centreAirport();
+updateZoomControls();
+setBasemap($('basemap').value);
 
 (async () => {
   state.apiBases = await resolveApiBases();
