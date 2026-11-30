@@ -667,7 +667,17 @@ function renderBanner() {
 /** One attempt against one API host; short timeout so a cold host fails fast. */
 async function fetchTraffic(base) {
   const ctrl = new AbortController();
-  const timeout = setTimeout(() => ctrl.abort(), 6000);
+  const timeoutMs = 6000;
+  const deadline = performance.now() + timeoutMs;
+  let timeout = setTimeout(() => {
+    if (performance.now() - deadline > 50) {
+      // A stalled main thread can leave a healthy response queued behind this
+      // timer. Give that response a turn before aborting the request.
+      timeout = setTimeout(() => ctrl.abort(), 250);
+    } else {
+      ctrl.abort();
+    }
+  }, timeoutMs);
   try {
     const res = await fetch(`${base}api/aircraft?radius=${CFG.radiusNm}`, {
       signal: ctrl.signal,
@@ -707,7 +717,8 @@ async function poll() {
         $('source').title = hostLabel(base);
         break;
       } catch (err) {
-        lastErr = err.name === 'AbortError' ? new Error('timed out') : err;
+        const message = err.name === 'AbortError' ? 'request timed out' : err.message;
+        lastErr = new Error(`${hostLabel(base)}: ${message}`, { cause: err });
       }
     }
     if (!payload) throw lastErr ?? new Error('no API configured');
@@ -728,7 +739,8 @@ async function poll() {
     state.error = payload.stale ? 'Showing the last reported positions. Retrying…' : '';
     renderBanner();
     renderList();
-  } catch {
+  } catch (err) {
+    console.warn('Flight feed poll failed:', err);
     state.error = 'Flight feed unavailable. Retrying…';
     renderBanner();
     setStatus(state.lastOk ? 'stale' : 'down');

@@ -17,6 +17,34 @@ const COS = Math.cos(ANGLE);
 const SIN = Math.sin(ANGLE);
 const DRAWING_ZOOM = 16;
 const METRE = 2 ** DRAWING_ZOOM * 256 / (40075016.69 * Math.cos(37.67 * Math.PI / 180));
+const GRAIN_DETAIL_DENSITY = 2;
+
+function variation(x, y) {
+  const value = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+  return value - Math.floor(value);
+}
+
+function grainTile(colors, detail) {
+  const pitch = 11;
+  const size = 12 * pitch;
+  const density = detail ? GRAIN_DETAIL_DENSITY : 1;
+  const tile = document.createElement('canvas');
+  tile.width = tile.height = size * density;
+  const ctx = tile.getContext('2d');
+  ctx.scale(density, density);
+
+  for (let y = 0; y < size; y += pitch) {
+    for (let x = 0; x < size; x += pitch) {
+      const noise = variation(x, y);
+      const markX = x + noise * 8;
+      const markY = y + variation(y, x) * 8;
+      ctx.fillStyle = colors[Math.floor(noise * colors.length)];
+      ctx.fillRect(markX, markY, .44 + noise * .9, .36);
+      if (detail) ctx.fillRect(markX + 2.2, markY + 2.4, .33 + noise * .5, .42);
+    }
+  }
+  return tile;
+}
 
 function surfaceTile(base, variation, joints) {
   const tile = document.createElement('canvas');
@@ -116,6 +144,8 @@ export function makeAirportScene(L, airport, scene, crs) {
     road: surfaceTile('#535c62', ['#cecac426', '#323d402a', '#82868529'], '#353d3422'),
     runway: surfaceTile('#434f4d', ['#b0ada144', '#18261f55', '#666f6860'], '#202a2b66'),
     roof: surfaceTile('#d6dcd1', ['#84988d30', '#f5f4e766', '#a0b3a83d'], '#62746b30'),
+    airportGrain: [false, true].map((detail) => grainTile(['#f2e9a854', '#87975355'], detail)),
+    terrainGrain: [false, true].map((detail) => grainTile(['#f2ebb444', '#68744833', '#f7f1cd55'], detail)),
   };
 
   function projectedPoints(coords) {
@@ -248,6 +278,12 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
   const detail = scale > 1.1;
   const surface = (kind, fallback) => detail ? ctx.createPattern(textures[kind], 'repeat') : fallback;
 
+  function grain(tiles) {
+    const pattern = ctx.createPattern(tiles[Number(detail)], 'repeat');
+    if (detail) pattern.setTransform(new DOMMatrix().scale(1 / GRAIN_DETAIL_DENSITY));
+    return pattern;
+  }
+
   function fill(path, color) {
     ctx.fillStyle = color;
     ctx.fill(path);
@@ -266,30 +302,6 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fill();
-  }
-
-  function variation(x, y) {
-    const value = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
-    return value - Math.floor(value);
-  }
-
-  function texture(path, colors) {
-    if (scale < 0.28) return;
-    ctx.save();
-    if (path) ctx.clip(path);
-    const startX = Math.floor(viewport.min.x / 11) * 11;
-    const startY = Math.floor(viewport.min.y / 11) * 11;
-    for (let y = startY; y < viewport.max.y; y += 11) {
-      for (let x = startX; x < viewport.max.x; x += 11) {
-        const noise = variation(x, y);
-        ctx.fillStyle = colors[Math.floor(noise * colors.length)];
-        const markX = x + noise * 8;
-        const markY = y + variation(y, x) * 8;
-        ctx.fillRect(markX, markY, .44 + noise * .9, .36);
-        if (detail) ctx.fillRect(markX + 2.2, markY + 2.4, .33 + noise * .5, .42);
-      }
-    }
-    ctx.restore();
   }
 
   function tree(x, y, size) {
@@ -506,13 +518,14 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
     stroke(path, '#65784645', 1.4);
   }
 
+  const airportGrain = scale >= 0.28 ? grain(textures.airportGrain) : null;
   for (const coords of scene.airport.filter(visible)) {
     const path = makePath(points(coords), true);
     fill(path, '#c8cf96');
     stroke(path, '#899b6f', 2);
-    texture(path, ['#f2e9a854', '#87975355']);
+    if (airportGrain) fill(path, airportGrain);
   }
-  texture(null, ['#f2ebb444', '#68744833', '#f7f1cd55']);
+  if (airportGrain) fill(outline, grain(textures.terrainGrain));
 
   for (const coords of scene.woods.filter(visible)) woodland(coords);
   for (const coords of scene.treeRows.filter(visible)) {

@@ -30,3 +30,7 @@ license above.
 4. Third-party front-end libraries
    Leaflet (https://leafletjs.com) is loaded from a CDN under the BSD-2-Clause
    license and is not bundled in this repository.
+
+5. Fonts — public/fonts/
+   Barlow Condensed and DM Sans are distributed under the SIL Open Font
+   License 1.1. See the corresponding OFL files in public/fonts/.

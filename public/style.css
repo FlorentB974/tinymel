@@ -1,3 +1,19 @@
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url("fonts/barlow-condensed-latin-800.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "DM Sans";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("fonts/dm-sans-latin.woff2") format("woff2");
+}
+
 :root {
   color-scheme: light;
   --ink: #23342a;
@@ -466,13 +482,14 @@ button, select { cursor: pointer; }
 
 @media (max-width: 560px) {
   .masthead { min-height: calc(61px + env(safe-area-inset-top)); gap: 10px; }
-  .brand { gap: 7px; }
+  .brand { gap: 7px; margin-right: 0; }
   .brand-icon { width: 30px; height: 30px; border-radius: 7px; }
   .brand-icon svg { width: 19px; height: 19px; }
   .brand h1 { font-size: 32px; }
-  .traffic-toggle { min-height: 42px; padding: 0 9px; gap: 5px; font-size: 12px; }
+  .traffic-toggle { min-height: 44px; padding: 0 9px; gap: 5px; font-size: 12px; }
   .traffic-toggle svg { width: 15px; height: 15px; }
   .local-time, #source { display: none; }
+  .readout { margin-inline: auto; }
   .feed-status { gap: 5px; }
   .readout strong { font-size: 12px; }
   .feed-count { font-size: 11px; }
@@ -490,6 +507,12 @@ button, select { cursor: pointer; }
   .map-mode select { min-height: 40px; padding: 0 2px; }
   .hud-controls { gap: 4px; }
   .chip { min-height: 40px; padding: 0 6px; gap: 4px; }
+}
+
+@media (max-width: 350px) {
+  .masthead, .toolbar { padding-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right)); }
+  .brand h1 { font-size: 30px; }
+  .chip { padding-inline: 4px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

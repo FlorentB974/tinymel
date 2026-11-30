@@ -109,7 +109,8 @@ mapped gate identifiers, terminal heights, road widths, lane counts, crossings,
 bridge levels, and parking bays where available. The road model includes mapped
 covered connections above ground. The renderer aligns inferred parking bays
 with mapped aisles using outlines computed by the data bake. Roof surfaces,
-some ground markings, and taxiway lights are illustrated. Regenerate the data with
+some ground markings, and taxiway lights are illustrated. Python is only needed
+when regenerating the bundled scenery. To regenerate it, run
 `python3 scripts/bake-scene.py west.osm core.osm east.osm northwest.osm north.osm south.osm`.
 Fetch those XML extracts from the [OpenStreetMap map API](https://api.openstreetmap.org/api/0.6/map)
 using the following `bbox` values in the same order.
@@ -183,13 +184,14 @@ feed (5-minute floor — no longer live).
   schedule data).
 - The miniature covers the airport and its immediate surroundings. The other
   basemaps cover the full flight feed area.
+- The miniature uses a fixed oblique projection with illustrated building
+  heights. The satellite view offers more detail at close zoom.
 
 ## License
 
 Code is [MIT](LICENSE) © 2026 Thomas Wostyn — use it, fork it, ship it.
 
-Two carve-outs, spelled out in [NOTICE](NOTICE): `public/airport.json` and
-`public/scene.json` stay under ODbL, and live traffic is fetched from
-adsb.fi / adsb.lol under their terms rather than redistributed here. Basemap
-imagery is Esri's, displayed with attribution; screenshots in `docs/` are
-documentation of the running app.
+`public/airport.json` and `public/scene.json` stay under ODbL. Live traffic is
+fetched from adsb.fi / adsb.lol under their terms. Basemap imagery is Esri's,
+displayed with attribution. Screenshots in `docs/` document the running app.
+See [NOTICE](NOTICE) for these terms and the bundled font licenses.
