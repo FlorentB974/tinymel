@@ -1,9 +1,15 @@
 # tinymel
 
 A deliberately small, live view of aircraft around **Melbourne Airport (YMML)**.
-Satellite or dark basemap, aircraft drawn where they actually are, callsigns on
-the map, one popup with the basics. No build step, no runtime dependencies, no
-accounts, no API keys.
+The default map is a tilted 3D-style miniature with Melbourne's runways,
+taxiways, terminals and surrounding terrain. Zoom in for gate numbers, jet
+bridges and runway markings. Aircraft move with live ADS-B reports. The
+front end builds the miniature from files in `public/` and runs on GitHub Pages
+without a build step, accounts or API keys.
+
+Aircraft sprites use the reported ICAO aircraft type or category and
+operator-inspired colours. The mouse wheel and trackpad zoom continuously
+around the pointer.
 
 ![tinymel screenshot](docs/screenshot.jpg)
 
@@ -26,15 +32,16 @@ There is nothing to install — `package.json` has no dependencies.
 | **Ground** | Show/hide aircraft on the ground (the apron gets busy) |
 | **Labels** | Callsign + altitude labels next to each aircraft |
 | **Trails** | Fading breadcrumb trail behind each aircraft |
-| **Dark map** | Toggle satellite imagery ⇄ Esri dark grey cartography |
+| **Map view** | Switch between the 3D miniature, Esri satellite imagery and the Esri dark map |
 | **Traffic** | Slide-out list, sorted ground-first then by altitude; click to jump |
+| **Centre on airport** | Return to the view of both runways |
 
 Colour is an altitude band: amber = on the ground, green = below 5,000 ft,
-cyan = below 15,000 ft, white = above. Click any aircraft for type, registration,
+blue = below 15,000 ft, purple = above. Click any aircraft for type, registration,
 altitude, ground speed, track, vertical rate, squawk and operator; the popup links
 out to the aircraft's history.
 
-The other basemap, if satellite isn't your thing:
+Satellite and dark map screenshots from before the redesign:
 
 ![dark basemap](docs/screenshot-dark.jpg)
 
@@ -44,7 +51,7 @@ The other basemap, if satellite isn't your thing:
 browser ──5 s poll──▶ server.js ──2 s cache──▶ adsb.fi  (fallback: adsb.lol)
    ▲                     │
    └── JSON, trimmed ────┘
-         public/airport.json (OSM runways, baked once)
+         public/airport.json + public/scene.json (OSM geometry, baked once)
 ```
 
 **Why not just fetch the feed from the browser?** Because the public ADS-B APIs
@@ -69,9 +76,8 @@ that, so a 5 s browser poll is well inside both limits. Coverage of ground
 traffic depends on community feeders near Tullamarine; MLAT-only targets are
 excluded because they carry no position.
 
-Basemaps are keyless: Esri World Imagery and Esri "Dark Gray" canvas (both
-require the attribution shown on the map). The old CARTO dark raster now
-watermarks keyless requests, so it is not used.
+Basemaps are keyless. The miniature uses bundled OpenStreetMap geometry.
+Esri World Imagery and Esri Dark Gray Canvas load tiles on demand.
 
 ## Configuration
 
@@ -96,6 +102,22 @@ npm run airport      # queries Overpass for YMML runway + apron ways
 Runway centrelines and apron outlines come from OSM and are © OpenStreetMap
 contributors (ODbL) — the code is MIT, the database keeps its own terms. See
 [NOTICE](NOTICE).
+
+`public/scene.json` contains the remaining miniature geometry, including
+mapped gate identifiers and terminal heights where available. The renderer
+stylises roofs, trees, markings and lighting. Regenerate the data with
+`python3 scripts/bake-scene.py west.osm core.osm east.osm northwest.osm north.osm south.osm`.
+Fetch those XML extracts from the [OpenStreetMap map API](https://api.openstreetmap.org/api/0.6/map)
+using the following `bbox` values in the same order.
+
+| Extract | Bounding box (west, south, east, north) |
+| --- | --- |
+| West | `144.794,-37.697,144.827,-37.645` |
+| Core | `144.821,-37.692,144.861,-37.650` |
+| East | `144.859,-37.69,144.888,-37.648` |
+| Northwest | `144.796,-37.647,144.829,-37.633` |
+| North | `144.828,-37.651,144.868,-37.632` |
+| South | `144.826,-37.707,144.871,-37.691` |
 
 ## Deploying
 
@@ -155,14 +177,15 @@ feed (5-minute floor — no longer live).
   view of that, not a radar feed.
 - No aircraft "details" enrichment beyond what the feed carries (no route or
   schedule data).
-- Browsers without `backdrop-filter` get flat (unblurred) panels — cosmetic only.
+- The miniature covers the airport and its immediate surroundings. The other
+  basemaps cover the full flight feed area.
 
 ## License
 
 Code is [MIT](LICENSE) © 2026 Thomas Wostyn — use it, fork it, ship it.
 
-Two carve-outs, spelled out in [NOTICE](NOTICE): `public/airport.json` stays
-under ODbL (it is derived from OpenStreetMap), and live traffic is fetched from
+Two carve-outs, spelled out in [NOTICE](NOTICE): `public/airport.json` and
+`public/scene.json` stay under ODbL, and live traffic is fetched from
 adsb.fi / adsb.lol under their terms rather than redistributed here. Basemap
 imagery is Esri's, displayed with attribution; screenshots in `docs/` are
 documentation of the running app.
