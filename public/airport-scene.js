@@ -1,3 +1,5 @@
+import { parkingBays } from './parking-scene.js';
+
 // The affine projection keeps the airport, aircraft, and Leaflet interactions
 // in the same coordinate system while giving the miniature an oblique view.
 const LAND_COLORS = {
@@ -89,6 +91,15 @@ export function makeAirportScene(L, airport, scene, crs) {
       const key = end.join(',');
       const other = roadEnds.get(key) ?? { level: 0, connections: 0 };
       roadEnds.set(key, { level: Math.max(level, other.level), connections: other.connections + 1 });
+    }
+  }
+  for (const [kind, , , , level, coords] of scene.roads) {
+    if (kind === 'crossing') continue;
+    for (const coord of coords.slice(1, -1)) {
+      const junction = roadEnds.get(coord.join(','));
+      if (!junction) continue;
+      junction.level = Math.max(junction.level, level);
+      junction.connections += 2;
     }
   }
   const textures = {
@@ -346,44 +357,54 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
   function drawRoads() {
     const roadLevels = new Map();
     const height = 5.5 * metre * .73;
-    for (const [kind, grossWidth, lanes, oneWay, level, coords] of scene.roads) {
-      if ((!detail && ['path', 'crossing', 'aisle'].includes(kind)) || !visible(coords)) continue;
+    const aisles = new Set(['aisle', 'parking-aisle']);
+    for (const [kind, grossWidth, lanes, oneWay, level, coords, structure] of scene.roads) {
+      if ((!detail && (kind === 'path' || kind === 'crossing' || aisles.has(kind))) || !visible(coords)) continue;
       const line = points(coords);
       const start = roadEnds.get(coords[0].join(','));
       const end = roadEnds.get(coords.at(-1).join(','));
       const terminalGrade = (junction) => {
-        if (junction?.connections === 1 && level && kind !== 'path') return 0;
+        if (junction?.connections === 1 && structure === 'bridge' && kind !== 'path') return 0;
         return (junction?.level ?? level) * height;
       };
       const deck = roadDeck(line, level * height, terminalGrade(start), terminalGrade(end));
-      const road = { kind, width: grossWidth * metre, lanes, oneWay, line, deck,
+      const road = { kind, width: grossWidth * metre, lanes, oneWay, line, deck, structure,
         start: start?.connections ?? 0, end: end?.connections ?? 0 };
       if (!roadLevels.has(level)) roadLevels.set(level, []);
       roadLevels.get(level).push(road);
     }
     const asphalt = surface('road', '#747c70');
     const narrow = new Set(['path', 'crossing']);
-    const paintLine = (line, offset, elevation, color, width, dash) =>
-      stroke(makePath(offsetLine(line, offset, elevation)), color, width, dash);
+    const paintLine = (line, offset, color, width, dash) =>
+      stroke(makePath(offsetLine(line, offset)), color, width, dash);
+    // Trace the road in the ground plane, then apply pitch to its width.
+    // Rounded joins also close seams where intersecting ways share a node.
+    const paintDeck = (line, width, color, drop = 0) => {
+      ctx.save();
+      ctx.scale(1, PITCH_SCALE);
+      stroke(makePath(line.map(([x, y]) => [x, (y + drop) / PITCH_SCALE])), color, width);
+      ctx.restore();
+    };
 
     for (const [level, roads] of [...roadLevels.entries()].sort((a, b) => a[0] - b[0])) {
       const rise = level * height;
-      for (const { kind, width, line, deck } of roads) {
-        if (rise) {
+      for (const { kind, width, line, deck, structure } of roads) {
+        if (rise && structure === 'bridge') {
           const shade = line.map(([x, y]) => [x + rise * .82, y + rise * .34]);
-          fill(stripPath(shade, width + 1.6), '#28373465');
+          paintDeck(shade, width + 1.6, '#28373465');
           pointsAlong(line, 16 * metre, (x, y) => {
             if (!viewport.contains([x, y])) return;
             stroke(makePath([[x, y + .7], [x, y - rise]]), '#7a8173', 1.7);
             stroke(makePath([[x - .4, y + .5], [x - .4, y - rise]]), '#c2c5b4', .54);
           });
         }
-        const edge = narrow.has(kind) ? .35 : kind === 'aisle' ? .75 : 1.55;
-        fill(stripPath(deck, width + edge, rise ? -.69 : 0), rise ? '#91968c' : '#a5a38a');
+        const edge = narrow.has(kind) ? .35 : aisles.has(kind) ? .65 : 1.25;
+        paintDeck(deck, width + edge, rise ? '#91968c' : '#a5a38a', rise ? .69 : 0);
       }
-      for (const { kind, width, deck } of roads) {
-        const pavement = narrow.has(kind) ? '#c1beaa' : kind === 'aisle' ? '#747a78' : asphalt;
-        fill(stripPath(deck, width), pavement);
+      for (const { kind, width, deck, structure } of roads) {
+        const pavement = narrow.has(kind) ? '#c1beaa' : aisles.has(kind) ? '#747a78'
+          : structure === 'covered' ? '#58605f' : asphalt;
+        paintDeck(deck, width, pavement);
       }
       if (!detail) continue;
       for (const { kind, width, lanes, oneWay, deck, start, end } of roads) {
@@ -394,19 +415,19 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
           });
           continue;
         }
-        if (kind === 'path' || kind === 'aisle') continue;
+        if (kind === 'path' || aisles.has(kind)) continue;
         const outer = width * .47;
         const laneWidth = (width - (kind === 'highway' ? .65 : .18) * metre) / lanes;
         const edge = rise ? '#d6d4c5' : '#cbd0c3';
         const markers = laneSegment(deck, start > 2 ? width * .54 : 0, end > 2 ? width * .54 : 0);
         if (lanes > 1 || rise || kind === 'service') {
-          paintLine(markers, outer, 0, edge, .18);
-          paintLine(markers, -outer, 0, edge, .18);
+          paintLine(markers, outer, edge, .18);
+          paintLine(markers, -outer, edge, .18);
         }
         for (let i = 1; i < lanes; i++) {
           const opposing = !oneWay && i === Math.floor(lanes / 2);
           const offset = (i - lanes / 2) * laneWidth;
-          paintLine(markers, offset, 0, '#e4e4d8', opposing ? .24 : .19, opposing ? [3.5, 1.45] : [1.9, 2.1]);
+          paintLine(markers, offset, '#e4e4d8', opposing ? .24 : .19, opposing ? [3.5, 1.45] : [1.9, 2.1]);
         }
       }
     }
@@ -485,30 +506,37 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
     stroke(path, '#608a76', 1.7);
   }
 
-  for (const coords of scene.parking.filter(visible)) {
-    const ring = points(coords);
-    const yard = makePath(ring, true);
-    fill(yard, '#8a8f83');
-    stroke(yard, '#c1bea9', 0.9);
-    if (!detail) continue;
-    ctx.save();
-    ctx.clip(yard);
-    const area = L.bounds(ring);
-    const aisles = new Path2D();
-    const stalls = new Path2D();
-    for (let y = area.min.y + 7; y < area.max.y; y += 11) {
-      aisles.moveTo(area.min.x, y);
-      aisles.lineTo(area.max.x, y);
-      for (let x = area.min.x + 2; x < area.max.x; x += 2.2) {
-        stalls.moveTo(x, y);
-        stalls.lineTo(x + 0.8, y - 3);
+  function drawParking() {
+    const lots = scene.parking.filter(([, coords]) => visible(coords));
+    for (const [, coords] of lots) {
+      const yard = makePath(points(coords), true);
+      fill(yard, '#777e78');
+      stroke(yard, '#b9bba8', .65);
+    }
+    if (!detail) return;
+    const unpitch = ([x, y]) => [x, y / PITCH_SCALE];
+    const parkingAisles = scene.roads.filter(([kind, , , , grade, coords]) =>
+      kind === 'parking-aisle' && grade === 0 && visible(coords))
+      .map(([, width, , , , coords]) => ({ width: width * metre, points: points(coords).map(unpitch) }));
+    const mapped = scene.parkingSpaces.filter(visible);
+    const mappedCenters = mapped.map((coords) => {
+      const { x, y } = L.bounds(points(coords)).getCenter();
+      return unpitch([x, y]);
+    });
+    const markings = new Path2D();
+    for (const [orientation, coords] of lots) {
+      for (const bay of parkingBays(points(coords).map(unpitch), parkingAisles, mappedCenters, orientation, metre)) {
+        markings.moveTo(bay[0][0], bay[0][1] * PITCH_SCALE);
+        for (const [x, y] of bay.slice(1)) markings.lineTo(x, y * PITCH_SCALE);
       }
     }
-    stroke(aisles, '#ded8bb', 0.54);
-    stroke(stalls, '#d6d6bd', 0.42);
-    ctx.restore();
+    stroke(markings, '#d0d0ba', .155);
+    const actual = new Path2D();
+    for (const coords of mapped) actual.addPath(makePath(points(coords), true));
+    stroke(actual, '#e1dfca', .19);
   }
 
+  drawParking();
   drawRoads();
 
   function building(coords, elevation, roof, windows = false) {

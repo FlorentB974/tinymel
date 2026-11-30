@@ -23,7 +23,7 @@ def road_class(highway, data):
     if main in {'footway', 'cycleway', 'path', 'pedestrian'}:
         return 'crossing' if data.get('footway') == 'crossing' and data.get('crossing:markings') != 'no' else 'path'
     if main in {'service', 'track'}:
-        return 'aisle' if data.get('service') in {'parking_aisle', 'driveway'} else 'service'
+        return {'parking_aisle': 'parking-aisle', 'driveway': 'aisle'}.get(data.get('service'), 'service')
     return (
         'highway' if main in {'motorway', 'trunk'}
         else 'main' if main in {'primary', 'secondary', 'tertiary'}
@@ -41,18 +41,24 @@ def number(data, field, fallback):
 
 def road(way, data, coords):
     bridge = data.get('bridge', 'no') != 'no'
-    if data.get('covered') == 'yes' and not bridge:
+    try:
+        level = max(-5, min(5, int(data.get('layer', int(bridge)))))
+    except ValueError:
+        level = int(bridge)
+    tunnel = data.get('tunnel', 'no')
+    if level < 0 or (tunnel not in {'no', 'building_passage'} and level == 0):
         return None
+    covered = tunnel != 'no' or data.get('covered') == 'yes'
     kind = road_class(way, data)
     one_way = data.get('oneway', 'yes' if way == 'motorway' or data.get('junction') == 'roundabout' else 'no')
     assumed = {'highway': 2 if one_way != 'no' else 4, 'main': 2, 'local': 2}.get(kind, 1)
     lanes = min(12, int(number(data, 'lanes', assumed)))
     nominal = {'highway': lanes * 3.55 + 1.8, 'main': lanes * 3.35 + .9,
                'local': lanes * 2.85 + .45, 'service': lanes * 3.15 + .6,
-               'aisle': 3.4, 'path': 2.15, 'crossing': 2.75}[kind]
+               'parking-aisle': 5.6, 'aisle': 3.4, 'path': 2.15, 'crossing': 2.75}[kind]
     width = round(min(80, number(data, 'width', nominal)), 2)
-    level = min(5, int(number(data, 'layer', 1))) if bridge else 0
-    return [kind, width, lanes, int(one_way in {'yes', '-1', '1'}), level, coords[::-1] if one_way == '-1' else coords]
+    return [kind, width, lanes, int(one_way in {'yes', '-1', '1'}), level, coords[::-1] if one_way == '-1' else coords,
+            'covered' if covered else 'bridge' if bridge else '']
 
 
 def extract(paths):
@@ -79,6 +85,7 @@ def extract(paths):
     layers = {name: [] for name in (
         'land', 'woods', 'treeRows', 'water', 'streams', 'roads', 'airport',
         'taxiways', 'stopways', 'stands', 'bridges', 'hangars', 'terminals', 'towers', 'buildings', 'parking',
+        'parkingSpaces',
     )}
     for way in ways.values():
         data = tags(way)
@@ -122,9 +129,11 @@ def extract(paths):
             layers['land'].append([landuse, coords])
         elif data.get('leisure') in {'park', 'golf_course'} and closed:
             layers['land'].append(['grass', coords])
-        elif data.get('amenity') == 'parking' and closed and data.get('parking') != 'underground':
-            layers['parking'].append(coords)
-        elif highway.removesuffix('_link') in ROADS and data.get('tunnel', 'no') == 'no':
+        elif data.get('amenity') == 'parking' and closed and data.get('parking') not in {'underground', 'multi-storey'}:
+            layers['parking'].append([data.get('orientation', ''), coords])
+        elif data.get('amenity') == 'parking_space' and closed and data.get('level', '0') == '0':
+            layers['parkingSpaces'].append(coords)
+        elif highway.removesuffix('_link') in ROADS:
             record = road(highway, data, coords)
             if record:
                 layers['roads'].append(record)
