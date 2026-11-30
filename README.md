@@ -24,7 +24,14 @@ PORT=8080 npm start  # somewhere else
 npm run dev          # restart on file changes
 ```
 
-There is nothing to install — `package.json` has no dependencies.
+The app has no runtime dependencies. The browser regression test uses Node 20+
+and Playwright.
+
+```sh
+npm ci
+npx playwright install chromium
+npm test
+```
 
 ## Controls
 

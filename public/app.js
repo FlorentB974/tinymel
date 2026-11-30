@@ -188,6 +188,7 @@ const BASEMAPS = {
 let basemap = null;
 let labelLayer = null;
 let scenery = null;
+let standLines = [];
 let basemapKey = 'illustrated';
 let sceneryFailed = false;
 
@@ -257,6 +258,12 @@ async function loadAirport() {
       return geometry;
     }), scenePromise]);
     scenery = makeAirportScene(L, airport, scene, miniatureCrs);
+    standLines = scene.stands;
+    for (const plane of state.planes.values()) {
+      if (plane.heading !== null) continue;
+      plane.standHeading = parkingHeading(plane.data);
+      drawPlane(plane);
+    }
     placeSceneLabels();
     if (basemapKey === 'illustrated') setBasemap(basemapKey);
   } catch (err) {
@@ -382,13 +389,16 @@ function drawPlane(p) {
   if (!p.art) return;
   const detail = showAircraftDetail;
   const step = detail ? 3 : 7.5;
-  const heading = p.disp.heading;
+  const heading = p.disp.heading ?? p.standHeading;
   const bearing = heading === null ? null : wrap360(Math.round(heading / step) * step);
   const key = `${basemapKey}/${detail}/${bearing}`;
   if (p.viewKey === key) return;
   p.viewKey = key;
-  p.el.classList.toggle('is-heading-unknown', bearing === null);
-  if (bearing === null) return;
+  if (bearing === null) {
+    // The head-on view shows the aircraft without implying a map bearing.
+    renderAircraft(p.canvas, p.art, { heading: 180, pitch: 0, detail });
+    return;
+  }
   const camera = basemapKey === 'illustrated' ? miniatureAircraftCamera(bearing) : { heading: bearing, pitch: 1 };
   renderAircraft(p.canvas, p.art, { ...camera, detail });
 }
@@ -411,6 +421,32 @@ function movementHeading(a, b) {
   // Ignore position jitter and large jumps between reports.
   if (distance < 15 || distance >= 15000) return null;
   return wrap360(Math.atan2(east, north) * 180 / Math.PI);
+}
+
+function parkingHeading(d) {
+  if (!isGround(d) || d.gs > 2) return null;
+  let nearest = 40;
+  let heading = null;
+  for (const line of standLines) {
+    const [lat, lon] = line.at(-1);
+    const stop = { lat, lon };
+    const { east, north } = offsetMetres(stop, d);
+    const distance = Math.hypot(east, north);
+    if (distance >= nearest) continue;
+
+    // Match the aircraft to the end of a stand's lead-in line.
+    const [approachLat, approachLon] = line.at(-2);
+    const approach = offsetMetres({ lat: approachLat, lon: approachLon }, stop);
+    const length = Math.hypot(approach.east, approach.north);
+    if (length < 1) continue;
+    const ahead = (east * approach.east + north * approach.north) / length;
+    const across = (east * approach.north - north * approach.east) / length;
+    if (ahead > 12 || Math.abs(across) > 12) continue;
+
+    nearest = distance;
+    heading = wrap360(Math.atan2(approach.east, approach.north) * 180 / Math.PI);
+  }
+  return heading;
 }
 
 /* -------------------------------------------------------------- planes */
@@ -443,6 +479,7 @@ function createPlane(d) {
     trail: state.showTrails ? [[d.lat, d.lon]] : [],
     trailLine: null,
     heading,
+    standHeading: heading === null ? parkingHeading(d) : null,
     disp: { lat: d.lat, lon: d.lon, heading },
     anim: null,
     missed: 0,
@@ -545,7 +582,9 @@ function upsert(d) {
   const p = existing;
   const jump = metresBetween(p.disp, d);
   p.heading = reportedHeading(d) ?? movementHeading(p.data, d) ?? p.heading;
-  const fromHeading = p.disp.heading ?? p.heading;
+  p.standHeading = p.heading === null ? parkingHeading(d) : null;
+  p.disp.heading ??= p.heading;
+  const fromHeading = p.disp.heading;
   const animate = !prefersReduced && jump < 15000;
 
   p.data = d;
@@ -554,7 +593,7 @@ function upsert(d) {
 
   if (animate) {
     p.anim = {
-      from: { ...p.disp, heading: fromHeading },
+      from: { ...p.disp },
       to: {
         lat: d.lat,
         lon: d.lon,
