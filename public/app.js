@@ -1,8 +1,8 @@
 /* tinymel — live YMML traffic viewer.
    The front end is deliberately dependency-light: Leaflet + plain JS. */
 
-import { aircraftArtwork } from './aircraft-art.js';
-import { makeAirportScene, miniatureAircraftTransform, miniatureHeading, miniatureProjection, pixelsPerMetre } from './airport-scene.js';
+import { aircraftArtwork, renderAircraft } from './aircraft-art.js';
+import { makeAirportScene, miniatureAircraftCamera, miniatureHeading, miniatureProjection, pixelsPerMetre } from './airport-scene.js';
 
 const CFG = {
   center: [-37.6733, 144.8433],
@@ -51,6 +51,7 @@ const state = {
   paused: false,
   timer: null,
 };
+let showAircraftDetail = false;
 
 /* ------------------------------------------------------------------ map */
 
@@ -211,7 +212,7 @@ function setBasemap(key) {
     const center = map.getCenter();
     map.options.crs = projection;
     map.setView(center, map.getZoom(), { reset: true });
-    for (const plane of state.planes.values()) rotatePlane(plane);
+    for (const plane of state.planes.values()) drawPlane(plane);
   }
   const north = key === 'illustrated' ? miniatureHeading(0) : 0;
   document.querySelector('.compass').style.setProperty('--north-angle', `${north}deg`);
@@ -376,11 +377,16 @@ function popupHtml(d) {
 const wrap360 = (t) => ((t % 360) + 360) % 360;
 const trackDelta = (from, to) => ((to - from + 540) % 360) - 180;
 
-function rotatePlane(p) {
-  const track = p.disp.track;
-  p.rot.style.transform = basemapKey === 'illustrated'
-    ? miniatureAircraftTransform(track)
-    : `rotate(${track}deg)`;
+function drawPlane(p) {
+  if (!p.art) return;
+  const detail = showAircraftDetail;
+  const step = detail ? 3 : 7.5;
+  const bearing = wrap360(Math.round(p.disp.track / step) * step);
+  const key = `${basemapKey}/${detail}/${bearing}`;
+  if (p.viewKey === key) return;
+  p.viewKey = key;
+  const camera = basemapKey === 'illustrated' ? miniatureAircraftCamera(bearing) : { heading: bearing, pitch: 1 };
+  renderAircraft(p.canvas, p.art, { ...camera, detail });
 }
 
 function metresBetween(a, b) {
@@ -395,7 +401,7 @@ function createPlane(d) {
   const marker = L.marker([d.lat, d.lon], {
     icon: L.divIcon({
       className: 'ac-wrap',
-      html: '<div class="ac"><div class="rot"><img alt="" draggable="false"></div><span class="tag"></span></div>',
+      html: '<div class="ac"><canvas width="96" height="96" aria-hidden="true"></canvas><span class="tag"></span></div>',
       iconSize: [34, 34],
       iconAnchor: [17, 17],
       popupAnchor: [0, -16],
@@ -411,9 +417,9 @@ function createPlane(d) {
     data: d,
     marker,
     el,
-    rot: el.querySelector('.rot'),
-    image: el.querySelector('img'),
+    canvas: el.querySelector('canvas'),
     art: null,
+    viewKey: '',
     tag: el.querySelector('.tag'),
     trail: state.showTrails ? [[d.lat, d.lon]] : [],
     trailLine: null,
@@ -422,8 +428,6 @@ function createPlane(d) {
     missed: 0,
     band: null,
   };
-
-  rotatePlane(p);
 
   marker.on('popupopen', () => {
     state.selected = d.hex;
@@ -452,10 +456,11 @@ function paint(p) {
   const art = aircraftArtwork(d);
   if (p.art !== art) {
     p.art = art;
-    p.image.src = art.url;
+    p.viewKey = '';
     p.el.style.setProperty('--aircraft-metres', art.metres);
     p.el.classList.toggle('is-vehicle', art.family === 'vehicle');
   }
+  drawPlane(p);
 
   if (p.band !== b) {
     if (p.band) p.el.classList.remove(p.band);
@@ -538,7 +543,7 @@ function upsert(d) {
     p.anim = null;
     p.disp = { lat: d.lat, lon: d.lon, track: wrap360(toTrack) };
     p.marker.setLatLng([d.lat, d.lon]);
-    rotatePlane(p);
+    drawPlane(p);
   }
 
   paint(p);
@@ -574,7 +579,7 @@ function frame(ts) {
       track,
     };
     p.marker.setLatLng([p.disp.lat, p.disp.lon]);
-    rotatePlane(p);
+    drawPlane(p);
     if (k === 1) p.anim = null;
   }
   requestAnimationFrame(frame);
@@ -826,7 +831,11 @@ setInterval(() => {
 }, 2000);
 
 map.on('zoomend', () => {
-  for (const p of state.planes.values()) updateLabelVisibility(p);
+  showAircraftDetail = map.getZoom() >= 16.6;
+  for (const p of state.planes.values()) {
+    updateLabelVisibility(p);
+    drawPlane(p);
+  }
   updateSceneLabels();
 });
 

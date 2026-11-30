@@ -8,18 +8,22 @@ from math import isfinite
 from pathlib import Path
 
 BOUNDS = [[-37.706, 144.796], [-37.634, 144.887]]
-ROADS = {'motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'unclassified'}
+ROADS = {'motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'unclassified',
+         'living_street', 'service', 'track', 'pedestrian', 'footway', 'cycleway', 'path'}
 LAND = {'grass', 'meadow', 'farmland', 'residential', 'industrial', 'commercial', 'orchard', 'construction'}
-AIRPORT = {'taxiway': 'taxiways', 'stopway': 'stopways', 'jet_bridge': 'bridges', 'hangar': 'hangars'}
-DETAIL_BOUNDS = [[-37.691, 144.826], [-37.652, 144.861]]
+AIRPORT = {'stopway': 'stopways', 'jet_bridge': 'bridges', 'hangar': 'hangars'}
 
 
 def tags(element):
     return {tag.attrib['k']: tag.attrib['v'] for tag in element.findall('tag')}
 
 
-def road_class(highway):
+def road_class(highway, data):
     main = highway.removesuffix('_link')
+    if main in {'footway', 'cycleway', 'path', 'pedestrian'}:
+        return 'crossing' if data.get('footway') == 'crossing' and data.get('crossing:markings') != 'no' else 'path'
+    if main in {'service', 'track'}:
+        return 'aisle' if data.get('service') in {'parking_aisle', 'driveway'} else 'service'
     return (
         'highway' if main in {'motorway', 'trunk'}
         else 'main' if main in {'primary', 'secondary', 'tertiary'}
@@ -27,17 +31,34 @@ def road_class(highway):
     )
 
 
-def height(data, fallback):
+def number(data, field, fallback):
     try:
-        value = float(data.get('height', '').removesuffix(' m'))
+        value = float(data.get(field, '').removesuffix(' m'))
     except ValueError:
         return fallback
     return value if isfinite(value) and value > 0 else fallback
 
 
+def road(way, data, coords):
+    bridge = data.get('bridge', 'no') != 'no'
+    if data.get('covered') == 'yes' and not bridge:
+        return None
+    kind = road_class(way, data)
+    one_way = data.get('oneway', 'yes' if way == 'motorway' or data.get('junction') == 'roundabout' else 'no')
+    assumed = {'highway': 2 if one_way != 'no' else 4, 'main': 2, 'local': 2}.get(kind, 1)
+    lanes = min(12, int(number(data, 'lanes', assumed)))
+    nominal = {'highway': lanes * 3.55 + 1.8, 'main': lanes * 3.35 + .9,
+               'local': lanes * 2.85 + .45, 'service': lanes * 3.15 + .6,
+               'aisle': 3.4, 'path': 2.15, 'crossing': 2.75}[kind]
+    width = round(min(80, number(data, 'width', nominal)), 2)
+    level = min(5, int(number(data, 'layer', 1))) if bridge else 0
+    return [kind, width, lanes, int(one_way in {'yes', '-1', '1'}), level, coords[::-1] if one_way == '-1' else coords]
+
+
 def extract(paths):
     nodes, ways, gate_labels = {}, {}, {}
     tree_nodes, approach_lights = {}, {}
+    holding_nodes, holding_positions = set(), {}
     for path in paths:
         root = ET.parse(path).getroot()
         for node in root.findall('node'):
@@ -50,6 +71,8 @@ def extract(paths):
                 tree_nodes[node.attrib['id']] = coord
             elif data.get('navigationaid') == 'als':
                 approach_lights[node.attrib['id']] = coord
+            elif data.get('aeroway') == 'holding_position':
+                holding_nodes.add(node.attrib['id'])
         for way in root.findall('way'):
             ways[way.attrib['id']] = way
 
@@ -72,13 +95,19 @@ def extract(paths):
         if aeroway == 'aerodrome' and data.get('icao') == 'YMML' and closed:
             layers['airport'].append(coords)
         elif aeroway == 'terminal' and closed:
-            layers['terminals'].append([data.get('ref', ''), height(data, 14), coords])
+            layers['terminals'].append([data.get('ref', ''), number(data, 'height', 14), coords])
         elif aeroway == 'parking_position' and not closed:
             layers['stands'].append(coords)
             if data.get('ref'):
                 gate_labels.setdefault(data['ref'], coords[-1])
         elif aeroway == 'tower':
-            layers['towers'].append([height(data, 32), coords])
+            layers['towers'].append([number(data, 'height', 32), coords])
+        elif aeroway == 'taxiway':
+            ref = data.get('ref', '')
+            layers['taxiways'].append([ref, round(number(data, 'width', 23 if ref else 17), 2), coords])
+            for index, node in enumerate(refs):
+                if node in holding_nodes:
+                    holding_positions[node] = [coords[index], coords[max(0, index - 1)], coords[min(index + 1, len(coords) - 1)]]
         elif aeroway in AIRPORT:
             layers[AIRPORT[aeroway]].append(coords)
         elif natural == 'water' and closed:
@@ -95,15 +124,13 @@ def extract(paths):
             layers['land'].append(['grass', coords])
         elif data.get('amenity') == 'parking' and closed and data.get('parking') != 'underground':
             layers['parking'].append(coords)
-        elif highway.removesuffix('_link') in ROADS and data.get('tunnel') != 'yes':
-            layers['roads'].append([road_class(highway), coords])
-        elif highway == 'service' and data.get('service') != 'driveway' and any(
-            all(low <= value <= high for value, low, high in zip(point, *DETAIL_BOUNDS))
-            for point in coords
-        ):
-            layers['roads'].append(['service', coords])
+        elif highway.removesuffix('_link') in ROADS and data.get('tunnel', 'no') == 'no':
+            record = road(highway, data, coords)
+            if record:
+                layers['roads'].append(record)
         elif 'building' in data and data['building'] not in {'no', 'roof'} and closed:
-            layers['buildings'].append(coords)
+            height = number(data, 'height', number(data, 'building:levels', 0) * 3.2)
+            layers['buildings'].append([round(height, 1), data.get('building:colour', ''), coords])
 
     if not all(layers[key] for key in ('airport', 'taxiways', 'terminals')):
         raise ValueError('Extracts must include the complete Melbourne Airport footprint.')
@@ -112,6 +139,7 @@ def extract(paths):
         'gateLabels': sorted(gate_labels.items()),
         'trees': list(tree_nodes.values()),
         'approachLights': list(approach_lights.values()),
+        'holdingPositions': list(holding_positions.values()),
         **layers,
     }
 

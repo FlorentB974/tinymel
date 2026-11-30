@@ -7,9 +7,10 @@ bridges and runway markings. Aircraft move with live ADS-B reports. The
 front end builds the miniature from files in `public/` and runs on GitHub Pages
 without a build step, accounts or API keys.
 
-Aircraft sprites use the reported ICAO aircraft type or category and
-operator-inspired colours. The mouse wheel and trackpad zoom continuously
-around the pointer.
+3D aircraft use the reported ICAO aircraft type or category. They show the
+operator's representative fleet livery when the feed identifies a supported
+airline. Special liveries depend on the individual aircraft. The mouse wheel
+and trackpad zoom continuously around the pointer.
 
 ![tinymel screenshot](docs/screenshot.jpg)
 
@@ -103,9 +104,10 @@ Runway centrelines and apron outlines come from OSM and are © OpenStreetMap
 contributors (ODbL) — the code is MIT, the database keeps its own terms. See
 [NOTICE](NOTICE).
 
-`public/scene.json` contains the remaining miniature geometry, including
-mapped gate identifiers and terminal heights where available. The renderer
-stylises roofs, trees, markings and lighting. Regenerate the data with
+`public/scene.json` contains the remaining miniature geometry. It includes
+mapped gate identifiers, terminal heights, road widths, lane counts, crossings,
+and bridge levels where available. Roof surfaces, some ground markings, and
+taxiway lights are illustrated. Regenerate the data with
 `python3 scripts/bake-scene.py west.osm core.osm east.osm northwest.osm north.osm south.osm`.
 Fetch those XML extracts from the [OpenStreetMap map API](https://api.openstreetmap.org/api/0.6/map)
 using the following `bbox` values in the same order.

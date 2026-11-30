@@ -65,8 +65,8 @@ export function miniatureHeading(track) {
   return Math.atan2(Math.sin(heading), Math.cos(heading) * PITCH_SCALE) * 180 / Math.PI;
 }
 
-export function miniatureAircraftTransform(track) {
-  return `scaleY(${PITCH_SCALE}) rotate(${track - ANGLE * 180 / Math.PI}deg)`;
+export function miniatureAircraftCamera(track) {
+  return { heading: track - ANGLE * 180 / Math.PI, pitch: PITCH_SCALE };
 }
 
 export function makeAirportScene(L, airport, scene, crs) {
@@ -82,9 +82,19 @@ export function makeAirportScene(L, airport, scene, crs) {
   const coverage = L.bounds(ground);
   const boundsCache = new WeakMap();
   const pointsCache = new WeakMap();
+  const roadEnds = new Map();
+  for (const [kind, , , , level, coords] of scene.roads) {
+    if (kind === 'crossing') continue;
+    for (const end of [coords[0], coords.at(-1)]) {
+      const key = end.join(',');
+      const other = roadEnds.get(key) ?? { level: 0, connections: 0 };
+      roadEnds.set(key, { level: Math.max(level, other.level), connections: other.connections + 1 });
+    }
+  }
   const textures = {
-    apron: surfaceTile('#bbb4a2', ['#e5d4ae35', '#645f582b', '#e7e1d45c'], '#3c403835'),
-    taxiway: surfaceTile('#666d68', ['#b0b1a05c', '#3d47475c', '#82868548'], '#353d3440'),
+    apron: surfaceTile('#b9a792', ['#e5d4ae35', '#645f582b', '#e7e1d45c'], '#3c403843'),
+    taxiway: surfaceTile('#50585d', ['#b0b1a029', '#3d474733', '#82868529'], '#353d3440'),
+    road: surfaceTile('#535c62', ['#cecac426', '#323d402a', '#82868529'], '#353d3422'),
     runway: surfaceTile('#434f4d', ['#b0ada144', '#18261f55', '#666f6860'], '#202a2b66'),
     roof: surfaceTile('#d6dcd1', ['#84988d30', '#f5f4e766', '#a0b3a83d'], '#62746b30'),
   };
@@ -112,7 +122,7 @@ export function makeAirportScene(L, airport, scene, crs) {
     paintScene(ctx, airport, scene, ground, coverage, overviewScale, project, {
       points: projectedPoints,
       visible: () => true,
-    }, textures);
+    }, textures, roadEnds);
     overview = canvas;
     return overview;
   }
@@ -170,7 +180,7 @@ export function makeAirportScene(L, airport, scene, crs) {
       paintScene(this._ctx, airport, scene, ground, visible, scale, project, {
         points: projectedPoints,
         visible: (coords) => touchesWindow(coords, padded),
-      }, textures);
+      }, textures, roadEnds);
     },
   });
 
@@ -181,7 +191,7 @@ export function makeAirportScene(L, airport, scene, crs) {
   });
 }
 
-function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project, geometry, textures) {
+function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project, geometry, textures, roadEnds) {
   const { points, visible } = geometry;
   const metre = METRE;
   const detail = scale > 1.1;
@@ -230,7 +240,10 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
       for (let x = startX; x < viewport.max.x; x += 11) {
         const noise = variation(x, y);
         ctx.fillStyle = colors[Math.floor(noise * colors.length)];
-        ctx.fillRect(x + noise * 8, y + variation(y, x) * 8, 1 + noise * 2, 1);
+        const markX = x + noise * 8;
+        const markY = y + variation(y, x) * 8;
+        ctx.fillRect(markX, markY, .44 + noise * .9, .36);
+        if (detail) ctx.fillRect(markX + 2.2, markY + 2.4, .33 + noise * .5, .42);
       }
     }
     ctx.restore();
@@ -241,6 +254,19 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
     dot(x, y, size, '#5d7a4f');
     dot(x - size * 0.27, y - size * 0.29, size * 0.72, '#78935d');
     dot(x - size * 0.43, y - size * 0.49, size * 0.35, '#8da36b');
+    if (detail) {
+      const leaf = variation(x, y);
+      for (let i = 0; i < 5; i++) {
+        const angle = (i + leaf) * Math.PI * .4;
+        const dx = Math.cos(angle) * size * .54;
+        const dy = Math.sin(angle) * size * .54;
+        dot(x + dx, y + dy, size * (.30 + variation(x + i, y) * .23),
+          dy > 0 ? '#637d4f' : '#879e65');
+        dot(x + dx - size * .08, y + dy - size * .19, size * .18,
+          dy > 0 ? '#7d955c' : '#a3b375');
+      }
+      dot(x - size * .32, y - size * .36, size * .24, '#a4b77b');
+    }
   }
 
   function pointsAlong(points, interval, draw) {
@@ -255,6 +281,134 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
         next += interval;
       }
       next -= distance;
+    }
+  }
+
+  function offsetLine(line, distance, height = 0) {
+    return line.map(([x, y], index) => {
+      const before = line[Math.max(0, index - 1)];
+      const after = line[Math.min(line.length - 1, index + 1)];
+      const dx = after[0] - before[0];
+      const dy = (after[1] - before[1]) / PITCH_SCALE;
+      const length = Math.hypot(dx, dy) || 1;
+      return [x - distance * dy / length, y + distance * dx * PITCH_SCALE / length - height];
+    });
+  }
+
+  function stripPath(line, width, height = 0) {
+    return makePath([...offsetLine(line, width / 2, height), ...offsetLine(line, -width / 2, height).reverse()], true);
+  }
+
+  function lineDistances(line) {
+    const distances = [0];
+    for (let i = 1; i < line.length; i++) {
+      distances.push(distances.at(-1) + Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]));
+    }
+    return distances;
+  }
+
+  function coordinateAt(line, distances, distance) {
+    const end = distances.findIndex((known) => known >= distance);
+    if (end <= 0) return end === 0 ? line[0] : line.at(-1);
+    const amount = (distance - distances[end - 1]) / (distances[end] - distances[end - 1] || 1);
+    return line[end - 1].map((n, axis) => n + (line[end][axis] - n) * amount);
+  }
+
+  function roadDeck(line, rise, start, end) {
+    if (start === rise && end === rise) return offsetLine(line, 0, rise);
+    const distances = lineDistances(line);
+    const total = distances.at(-1);
+    if (!total) return line;
+    const transition = Math.min(17, total * .5);
+    const stations = new Set(distances);
+    for (const fraction of [.25, .5, .75, 1]) {
+      stations.add(transition * fraction);
+      stations.add(total - transition * fraction);
+    }
+    return [...stations].sort((a, b) => a - b).map((station) => {
+      const [x, y] = coordinateAt(line, distances, station);
+      const leading = Math.max(0, 1 - station / transition);
+      const trailing = Math.max(0, 1 - (total - station) / transition);
+      return [x, y - rise - (start - rise) * leading - (end - rise) * trailing];
+    });
+  }
+
+  function laneSegment(line, start, end) {
+    if (!start && !end) return line;
+    const distances = lineDistances(line);
+    const length = distances.at(-1);
+    const from = Math.min(length * .23, start);
+    const to = length - Math.min(length * .23, end);
+    return [coordinateAt(line, distances, from), ...line.filter((_, i) => distances[i] > from && distances[i] < to),
+      coordinateAt(line, distances, to)];
+  }
+
+  function drawRoads() {
+    const roadLevels = new Map();
+    const height = 5.5 * metre * .73;
+    for (const [kind, grossWidth, lanes, oneWay, level, coords] of scene.roads) {
+      if ((!detail && ['path', 'crossing', 'aisle'].includes(kind)) || !visible(coords)) continue;
+      const line = points(coords);
+      const start = roadEnds.get(coords[0].join(','));
+      const end = roadEnds.get(coords.at(-1).join(','));
+      const terminalGrade = (junction) => {
+        if (junction?.connections === 1 && level && kind !== 'path') return 0;
+        return (junction?.level ?? level) * height;
+      };
+      const deck = roadDeck(line, level * height, terminalGrade(start), terminalGrade(end));
+      const road = { kind, width: grossWidth * metre, lanes, oneWay, line, deck,
+        start: start?.connections ?? 0, end: end?.connections ?? 0 };
+      if (!roadLevels.has(level)) roadLevels.set(level, []);
+      roadLevels.get(level).push(road);
+    }
+    const asphalt = surface('road', '#747c70');
+    const narrow = new Set(['path', 'crossing']);
+    const paintLine = (line, offset, elevation, color, width, dash) =>
+      stroke(makePath(offsetLine(line, offset, elevation)), color, width, dash);
+
+    for (const [level, roads] of [...roadLevels.entries()].sort((a, b) => a[0] - b[0])) {
+      const rise = level * height;
+      for (const { kind, width, line, deck } of roads) {
+        if (rise) {
+          const shade = line.map(([x, y]) => [x + rise * .82, y + rise * .34]);
+          fill(stripPath(shade, width + 1.6), '#28373465');
+          pointsAlong(line, 16 * metre, (x, y) => {
+            if (!viewport.contains([x, y])) return;
+            stroke(makePath([[x, y + .7], [x, y - rise]]), '#7a8173', 1.7);
+            stroke(makePath([[x - .4, y + .5], [x - .4, y - rise]]), '#c2c5b4', .54);
+          });
+        }
+        const edge = narrow.has(kind) ? .35 : kind === 'aisle' ? .75 : 1.55;
+        fill(stripPath(deck, width + edge, rise ? -.69 : 0), rise ? '#91968c' : '#a5a38a');
+      }
+      for (const { kind, width, deck } of roads) {
+        const pavement = narrow.has(kind) ? '#c1beaa' : kind === 'aisle' ? '#747a78' : asphalt;
+        fill(stripPath(deck, width), pavement);
+      }
+      if (!detail) continue;
+      for (const { kind, width, lanes, oneWay, deck, start, end } of roads) {
+        if (kind === 'crossing') {
+          pointsAlong(deck, .85, (x, y, dx, dy) => {
+            const half = width * .43;
+            stroke(makePath([[x - dy * half, y + dx * half], [x + dy * half, y - dx * half]]), '#eeeddf', .33);
+          });
+          continue;
+        }
+        if (kind === 'path' || kind === 'aisle') continue;
+        const outer = width * .47;
+        const laneWidth = (width - (kind === 'highway' ? .65 : .18) * metre) / lanes;
+        const edge = rise ? '#d6d4c5' : '#cbd0c3';
+        const markers = laneSegment(deck, start > 2 ? width * .54 : 0, end > 2 ? width * .54 : 0);
+        if (lanes > 1 || rise || kind === 'service') {
+          paintLine(markers, outer, 0, edge, .18);
+          paintLine(markers, -outer, 0, edge, .18);
+        }
+        for (let i = 1; i < lanes; i++) {
+          const opposing = !oneWay && i === Math.floor(lanes / 2);
+          const offset = (i - lanes / 2) * laneWidth;
+          paintLine(markers, offset, 0, '#e4e4d8', opposing ? .24 : .19, opposing ? [3.5, 1.45] : [1.9, 2.1]);
+        }
+      }
     }
   }
 
@@ -355,16 +509,7 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
     ctx.restore();
   }
 
-  for (const kind of ['service', 'local', 'main', 'highway']) {
-    const roads = scene.roads.filter(([roadKind, coords]) => roadKind === kind && visible(coords))
-      .map(([, coords]) => makePath(points(coords)));
-    const width = metre * { service: 4, local: 7, main: 13, highway: 18 }[kind];
-    for (const path of roads) stroke(path, '#87917e', width + (kind === 'service' ? 0.7 : 2.5));
-    for (const path of roads) stroke(path, kind === 'service' ? '#a6a28d' : '#e4dcb9', width);
-    if (kind === 'highway') {
-      for (const path of roads) stroke(path, '#fff3cd', 1.2, [5, 3]);
-    }
-  }
+  drawRoads();
 
   function building(coords, elevation, roof, windows = false) {
     const ring = points(coords);
@@ -382,9 +527,13 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
     for (const [[x, y], [endX, endY]] of sides) {
       fill(makePath([[x, y], [endX, endY], [endX, endY - elevation], [x, y - elevation]], true),
         endX > x ? '#a0a594' : '#687771');
-      if (windows && scale > 1) {
-        stroke(makePath([[x, y - elevation * 0.58], [endX, endY - elevation * 0.58]]),
-          '#526c65', 1.35, [2.6, 1.1]);
+      if (windows && detail) {
+        for (const level of [.35, .62]) {
+          const sill = elevation * level;
+          const window = makePath([[x, y - sill], [endX, endY - sill]]);
+          stroke(window, '#385a68', Math.min(1.65, elevation * .22));
+          stroke(window, '#7198a5', Math.min(1.2, elevation * .15), [1.45, .26]);
+        }
       }
     }
     fill(roofPath, roof);
@@ -393,9 +542,22 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
   }
 
   const roofs = ['#e1d7b8', '#cba58a', '#c8ceba', '#d9ddce', '#aab5a8'];
-  for (const coords of scene.buildings.filter(visible)) {
+  const buildings = scene.buildings.filter(([, , coords]) => visible(coords));
+  for (const [height, color, coords] of buildings) {
     const style = variation(...points(coords)[0]);
-    building(coords, 1.8 + style * 2.1, roofs[Math.floor(style * roofs.length)]);
+    const elevation = height > 0 ? height * metre * .73 : 1.8 + style * 2.1;
+    const roof = /^#[a-f\d]{3}([a-f\d]{3})?$/i.test(color) ? color : roofs[Math.floor(style * roofs.length)];
+    const roofPath = building(coords, elevation, roof, elevation >= 3.4);
+    if (!detail || elevation < 2.2) continue;
+    ctx.save();
+    ctx.clip(roofPath);
+    const roofBounds = L.bounds(offsetLine(points(coords), 0, elevation));
+    const { x, y } = roofBounds.min;
+    const size = roofBounds.getSize();
+    for (let stripe = y + 1; stripe < y + size.y; stripe += 3.1) {
+      stroke(makePath([[x, stripe], [x + size.x, stripe]]), '#52625a30', .24);
+    }
+    ctx.restore();
   }
 
   const apronSurface = surface('apron', '#adb09d');
@@ -405,12 +567,54 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
     stroke(path, '#969782', 1.05);
   }
 
-  const taxiways = scene.taxiways.filter(visible).map((coords) => makePath(points(coords)));
-  const taxiSurface = surface('taxiway', '#6d7568');
-  for (const path of taxiways) stroke(path, '#888e78', 32 * metre);
-  for (const path of taxiways) stroke(path, '#505953', 26 * metre);
-  for (const path of taxiways) stroke(path, taxiSurface, 24 * metre);
-  for (const path of taxiways) stroke(path, '#d7b965', Math.max(0.8, metre * 2));
+  const taxiways = scene.taxiways.filter(([, , coords]) => visible(coords))
+    .map(([ref, width, coords]) => ({ ref, width: width * metre, line: points(coords) }));
+  const taxiSurface = surface('taxiway', '#626c64');
+  for (const { line, width } of taxiways) fill(stripPath(line, width + 2.8), '#8f937c');
+  for (const { line, width } of taxiways) fill(stripPath(line, width + .6), '#414c49');
+  for (const { line, width } of taxiways) fill(stripPath(line, width), taxiSurface);
+  for (const { line, width, ref } of taxiways) {
+    if (detail && ref) {
+      stroke(makePath(offsetLine(line, width * .445)), '#bdad7338', .22);
+      stroke(makePath(offsetLine(line, -width * .445)), '#bdad7338', .22);
+    }
+    stroke(makePath(line), '#263632', .75);
+    stroke(makePath(line), '#dfb84e', detail ? .49 : .82);
+  }
+
+  function lamp(x, y, color, strength) {
+    dot(x, y, strength * 1.95, color + '26');
+    dot(x, y, strength, color);
+    dot(x - strength * .18, y - strength * .22, strength * .37, '#f6ffef');
+  }
+
+  if (detail) {
+    for (const { ref, width, line } of taxiways) {
+      if (!ref) continue;
+      pointsAlong(line, 11 * metre, (x, y) => {
+        if (viewport.contains([x, y])) lamp(x, y, '#65d8a1', .42);
+      });
+      for (const side of [-1, 1]) {
+        pointsAlong(offsetLine(line, side * width * .54), 24 * metre, (x, y) => {
+          if (viewport.contains([x, y])) lamp(x, y, '#78b6ec', .44);
+        });
+      }
+    }
+  }
+
+  for (const [coord, before, after] of scene.holdingPositions) {
+    const [x, y] = project(coord);
+    if (!detail || !viewport.contains([x, y])) continue;
+    const [ax, ay] = project(before);
+    const [bx, by] = project(after);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(Math.atan2(by - ay, bx - ax) + Math.PI / 2);
+    for (const offset of [-.68, -.22, .23, .69]) {
+      stroke(makePath([[-4.2, offset], [4.2, offset]]), '#ffd06a', .22, offset > 0 ? [.48, .40] : []);
+    }
+    ctx.restore();
+  }
 
   for (const coords of scene.stands.filter(visible)) {
     const line = points(coords);
@@ -422,9 +626,15 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
     ctx.save();
     ctx.translate(...head);
     ctx.rotate(angle);
-    ctx.strokeStyle = '#995d50b0';
-    ctx.lineWidth = 0.45;
-    ctx.strokeRect(-3, 2.5, 4.2, 2.8);
+    ctx.fillStyle = '#a14b48c7';
+    ctx.fillRect(-2.85, 2.45, 3.05, 2.15);
+    ctx.fillStyle = '#d5c7ad';
+    ctx.fillRect(-2.1, 2.97, 1.5, 1.05);
+    const clearance = makePath([[-8.6, 2.25], [-4.7, 6.7], [1.4, 6.7]]);
+    stroke(clearance, '#e9ead566', .26);
+    for (let i = 0; i < 5; i++) {
+      stroke(makePath([[-7.9 + i * .63, 3.0 + i * .7], [-6.8 + i * .64, 2.5 + i * .7]]), '#e9ead57e', .20);
+    }
     ctx.strokeStyle = '#f7dfa2';
     ctx.beginPath();
     ctx.moveTo(-1, -1.8);
@@ -447,13 +657,15 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
     stroke(path, '#8a926d', width + 9);
     stroke(path, '#e0d7aa', width + 3);
     stroke(path, surface('runway', '#464f48'), width);
-    stroke(path, '#f3edcd', 1.7, [9, 11]);
+    stroke(path, '#e2e2d4', detail ? .89 : 1.4, [9, 11]);
 
-    pointsAlong(line, 16, (x, y, dx, dy) => {
-      const edge = width * 0.47;
-      dot(x + dy * edge, y - dx * edge, 1.1, '#f0dda3');
-      dot(x - dy * edge, y + dx * edge, 1.1, '#f0dda3');
-    });
+    for (const side of [-1, 1]) {
+      const edge = offsetLine(line, width * .47 * side);
+      if (detail) stroke(makePath(edge), '#f1ead188', .38);
+      pointsAlong(edge, 16, (x, y) => {
+        if (viewport.contains([x, y])) lamp(x, y, '#e8dcae', .48);
+      });
+    }
 
     const names = String(runway.ref).split('/');
     for (const [index, end] of [line[0], line.at(-1)].entries()) {
@@ -479,8 +691,8 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
   for (const coords of scene.approachLights) {
     const [x, y] = project(coords);
     if (viewport.contains([x, y])) {
-      dot(x, y, 1.6, '#65756c');
-      dot(x, y, 0.93, '#fff1ad');
+      dot(x, y, .9, '#65756c');
+      lamp(x, y, '#fff1ad', .64);
     }
   }
   ctx.lineCap = 'round';
@@ -518,14 +730,33 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
   }
   for (const coords of scene.bridges.filter(visible)) {
     const ring = points(coords);
-    stroke(makePath(ring), '#43574e66', 3.8);
+    const rise = 3.4;
+    const shadow = ring.map(([x, y]) => [x + rise * .84, y + rise * .56]);
+    fill(stripPath(shadow, 2.9), '#34443b64');
     ctx.lineCap = 'butt';
-    const path = makePath(ring.map(([x, y]) => [x, y - 3.4]));
-    stroke(path, '#637b73', 3.7);
-    stroke(path, '#dbdfd4', 2.65);
-    stroke(path, '#eff1e7', 0.68);
+    const shell = stripPath(ring, 2.5, rise);
+    fill(stripPath(ring, 2.75, rise - .72), '#576970');
+    fill(shell, '#cdd4d0');
+    stroke(shell, '#495c61', .30);
+    const leftRail = makePath(offsetLine(ring, -.86, rise));
+    stroke(leftRail, '#e6e7da', .20);
+    if (detail) {
+      const joints = new Path2D();
+      pointsAlong(ring, .82, (x, y, dx, dy) => {
+        joints.moveTo(x + dy * .96, y - dx * .96 - rise);
+        joints.lineTo(x - dy * .96, y + dx * .96 - rise);
+      });
+      stroke(joints, '#80918e7d', .17);
+      pointsAlong(ring, 5.8, (x, y) => {
+        stroke(makePath([[x, y - .1], [x, y - rise + .32]]), '#647376', .48);
+        dot(x, y, .53, '#485959');
+      });
+    }
     const [x, y] = ring.at(-1);
-    dot(x, y - 3.4, 1.54, '#aab8ae');
+    dot(x + .53, y + .28, 1.05, '#34443b68');
+    dot(x, y - rise + .26, 1.48, '#62767a');
+    dot(x, y - rise, 1.39, '#c7d1cb');
+    dot(x, y - rise, .71, '#96a9a7');
     ctx.lineCap = 'round';
   }
   for (const [height, coords] of scene.towers) {

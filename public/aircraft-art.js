@@ -1,3 +1,5 @@
+import { airlinePaint, paintTailBadge } from './aircraft-liveries.js';
+
 // Original illustrations based on the proportions of common YMML aircraft.
 // Dimensions are representative for each ICAO type family.
 const AIRFRAMES = {
@@ -31,189 +33,366 @@ const GENERIC = {
   C2: [6, 3, 2.2, 'vehicle'],
 };
 
-// The palette evokes each airline without using its logo.
-const LIVERIES = {
-  QFA: ['#f9f8ee', '#bb302d'], QLK: ['#f9f8ee', '#bb302d'],
-  JST: ['#d6d9d5', '#e6772f'], VOZ: ['#fcfaf6', '#922455'],
-  REX: ['#faf8ed', '#415c9a'], ANZ: ['#f2f1eb', '#253b3b'],
-  SIA: ['#f9f5e7', '#364678'], UAE: ['#fcf7ed', '#b03c3b'],
-  CPA: ['#e5f0e9', '#32756d'], CSN: ['#fcf9f1', '#4783b4'],
-  CES: ['#f6f4eb', '#44629c'], CCA: ['#fbf8f0', '#b73238'],
-  UAL: ['#f3f2e9', '#315a92'], JAL: ['#fbf9ee', '#b73835'],
-  HAL: ['#f6f1f0', '#774e8b'], HVN: ['#90c2c7', '#20656c'],
-  MAS: ['#fcf8f0', '#344d78'], THA: ['#fcf8ef', '#634b8f'],
-};
-const DEFAULT_LIVERY = ['#f6f1e5', '#566f79'];
-const cache = new Map();
+const models = new WeakMap();
+const light = [-.48, -.31, .82];
+const titanium = '#9eacb0';
+const alloy = '#d1d8d9';
+const rubber = '#303c42';
+const glass = '#294553';
 
 export function aircraftArtwork(aircraft) {
-  const type = String(aircraft.type || '').toUpperCase();
-  const airline = String(aircraft.flight || '').slice(0, 3).toUpperCase();
-  const model = type === 'GND' ? GENERIC.C2 : (AIRFRAMES[type] ?? GENERIC[aircraft.category] ?? GENERIC.A3);
-  const livery = LIVERIES[airline] ?? DEFAULT_LIVERY;
-  const key = `${model.join('/')}/${livery.join('/')}`;
-  if (!cache.has(key)) {
-    cache.set(key, {
-      url: drawAircraft(model, livery),
-      metres: Math.max(model[0], model[1]),
-      family: model[3],
-    });
-  }
-  return cache.get(key);
+  const type = String(aircraft.type ?? '').toUpperCase();
+  const category = String(aircraft.category ?? '').toUpperCase();
+  const model = type === 'GND' ? GENERIC.C2 : (AIRFRAMES[type] ?? GENERIC[category] ?? GENERIC.A3);
+  const paint = airlinePaint(aircraft);
+  if (!models.has(model)) models.set(model, new Map());
+  const variations = models.get(model);
+  if (!variations.has(paint)) variations.set(paint, buildModel(model, paint));
+  return variations.get(paint);
 }
 
-function drawAircraft([length, span, width, family], [paint, accent]) {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 256;
-  const ctx = canvas.getContext('2d');
-  const modelScale = 239 / Math.max(length, span);
-  ctx.translate(128, 128);
-  ctx.scale(modelScale, modelScale);
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-
-  function shape(color, path, edge = '#394b4a', lineWidth = 0.22) {
-    ctx.beginPath();
-    path();
-    ctx.closePath();
-    ctx.fillStyle = color;
-    ctx.fill();
-    if (edge) {
-      ctx.strokeStyle = edge;
-      ctx.lineWidth = lineWidth;
-      ctx.stroke();
-    }
+function normalFor(points) {
+  const n = [0, 0, 0];
+  for (let i = 0; i < points.length; i++) {
+    const [x, y, z] = points[i];
+    const [a, b, c] = points[(i + 1) % points.length];
+    n[0] += y * c - z * b;
+    n[1] += z * a - x * c;
+    n[2] += x * b - y * a;
   }
+  const length = Math.hypot(...n) || 1;
+  return n.map((coordinate) => coordinate / length);
+}
 
-  function polygon(points, color, edge, lineWidth) {
-    shape(color, () => {
-      ctx.moveTo(...points[0]);
-      for (const point of points.slice(1)) ctx.lineTo(...point);
-    }, edge, lineWidth);
-  }
+function rgb(hex) {
+  return [1, 3, 5].map((n) => parseInt(hex.slice(n, n + 2), 16));
+}
 
-  function ellipse(x, y, rx, ry, fill) {
-    ctx.beginPath();
-    ctx.ellipse(x, y, rx, ry, 0, 0, 2 * Math.PI);
-    ctx.fillStyle = fill;
-    ctx.fill();
-  }
-
-  function line(ax, ay, bx, by, color, weight) {
-    ctx.beginPath();
-    ctx.moveTo(ax, ay);
-    ctx.lineTo(bx, by);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = weight;
-    ctx.stroke();
-  }
-
-  const nose = -length / 2;
+function buildModel([length, span, width, family], paint) {
+  const faces = [];
+  const decals = [];
+  const radius = width / 2;
+  const base = radius + Math.max(width * .39, .7);
+  const prop = family === 'prop' || family === 'light';
   const tail = length / 2;
-  const body = width / 2;
-  if (family === 'vehicle') {
-    shape('#e8dfac', () => ctx.roundRect(-body, nose, width, length, 0.38), '#364747', 0.10);
-    shape('#50686c', () => ctx.roundRect(-body * 0.82, nose + 0.75, width * 0.82, 0.8, 0.16), null);
-    line(-body * 0.86, 0.4, body * 0.86, 0.4, '#d28638', 0.28);
-    ellipse(0, 0, 0.2, 0.23, '#e8a227');
-    return canvas.toDataURL();
+  const nose = -tail;
+
+  function face(points, color) {
+    const panel = { points, normal: normalFor(points), color: rgb(color) };
+    faces.push(panel);
+    return panel;
   }
-  const propeller = family === 'prop' || family === 'light';
-  const tapered = propeller ? 0.06 : 0.19;
-  const wingRoot = -length * (propeller ? 0.18 : 0.12);
-  const wingTip = wingRoot + length * tapered;
-  const metal = ctx.createLinearGradient(0, wingRoot, 0, length * 0.16);
-  metal.addColorStop(0, '#e7ebe6');
-  metal.addColorStop(0.55, '#b7c3c3');
-  metal.addColorStop(1, '#748588');
 
-  if (family !== 'heli') {
-    for (const side of [-1, 1]) {
-      const tip = side * span / 2;
-      const root = side * body * 0.61;
-      polygon([[root, tail - length * 0.18], [side * span * 0.2, tail - length * 0.09],
-        [side * span * 0.2, tail - length * 0.045], [root, tail - length * 0.06]], metal);
-      polygon([[root, wingRoot], [tip * 0.97, wingTip], [tip, wingTip + length * 0.027],
-        [tip * 0.36, length * (propeller ? 0.025 : 0.14)], [root, length * 0.16]], metal);
-      line(tip * 0.25, length * 0.10, tip * 0.90, wingTip + length * 0.03, '#758685', 0.18);
-      line(tip * 0.65, wingTip + length * 0.006, tip * 0.9, wingTip + length * 0.019, '#e7e9dd', 0.13);
-      polygon([[tip * 0.93, wingTip + length * 0.004], [tip * 0.98, wingTip - length * 0.039],
-        [tip, wingTip + length * 0.021]], accent, null);
-      ellipse(tip * 0.985, wingTip + length * 0.012, width * 0.11, width * 0.13, side < 0 ? '#e55342' : '#48a77a');
+  function slab(top, depth, color, edge = color) {
+    if (normalFor(top)[2] < 0) top = [...top].reverse();
+    const bottom = top.map(([x, y, z]) => [x, y, z - depth]);
+    const skin = face(top, color);
+    face([...bottom].reverse(), edge);
+    for (let i = 0; i < top.length; i++) {
+      const j = (i + 1) % top.length;
+      face([top[i], bottom[i], bottom[j], top[j]], edge);
+    }
+    return skin;
+  }
 
-      const engine = (across, front, diameter, engineLength) => {
-        const x = side * across, r = diameter / 2;
-        const cowling = ctx.createLinearGradient(x - r, 0, x + r, 0);
-        cowling.addColorStop(0, '#647479');
-        cowling.addColorStop(0.26, '#e3e9e4');
-        cowling.addColorStop(0.65, paint);
-        cowling.addColorStop(1, accent);
-        shape(cowling, () => ctx.roundRect(x - r, front, diameter, engineLength, [r, r, r * 0.58, r * 0.58]), '#3e5052');
-        ellipse(x, front + r * 0.54, r * 0.8, r * 0.38, '#273b42');
-        ellipse(x, front + r * 0.49, r * 0.30, r * 0.17, '#829493');
-        line(x - r * 0.75, front + engineLength * 0.76, x + r * 0.75, front + engineLength * 0.76, '#506468', 0.14);
-      };
-
-      if (family === 'rearJet') engine(body * 1.38, length * 0.25, width * 0.54, length * 0.15);
-      else if (family === 'prop') {
-        const x = side * span * 0.21;
-        engine(span * 0.21, wingRoot - length * 0.075, width * 0.61, length * 0.22);
-        const prop = wingRoot - length * 0.08;
-        ellipse(x, prop, width * 0.85, width * 0.53, '#334b5a4d');
-        line(x - width * 0.78, prop, x + width * 0.78, prop, '#364b52', width * 0.14);
-        ellipse(x, prop, width * 0.18, width * 0.14, '#e4e7db');
-      } else if (family !== 'light') {
-        engine(span * 0.20, wingRoot - length * 0.048, width * 0.62, length * 0.17);
-        if (family === 'quad') engine(span * 0.35, wingRoot + length * 0.03, width * 0.58, length * 0.15);
+  function tube(x, rings, segments, material) {
+    const rows = rings.map(([y, center, rx, rz]) => Array.from({ length: segments }, (_, i) => {
+      const a = 2 * Math.PI * i / segments;
+      return [x + rx * Math.cos(a), y, center + rz * Math.sin(a)];
+    }));
+    for (let row = 1; row < rows.length; row++) {
+      for (let i = 0; i < segments; i++) {
+        const next = (i + 1) % segments;
+        const points = [rows[row - 1][i], rows[row][i], rows[row][next], rows[row - 1][next]];
+        face(points, material(row, (2 * Math.PI * (i + .5)) / segments));
       }
     }
+    return rows;
   }
 
-  const fuselage = ctx.createLinearGradient(-body, 0, body, 0);
-  fuselage.addColorStop(0, '#758783');
-  fuselage.addColorStop(0.23, paint);
-  fuselage.addColorStop(0.54, '#fffef6');
-  fuselage.addColorStop(0.73, paint);
-  fuselage.addColorStop(1, '#778789');
-  shape(fuselage, () => {
-    ctx.moveTo(0, nose);
-    ctx.bezierCurveTo(body * 0.92, nose + length * 0.015, body, nose + length * 0.10, body, nose + length * 0.18);
-    ctx.lineTo(body, tail - length * (family === 'heli' ? 0.46 : 0.20));
-    ctx.quadraticCurveTo(body * 0.79, tail - length * 0.095, body * 0.26, tail - length * 0.012);
-    ctx.quadraticCurveTo(0, tail + length * 0.016, -body * 0.26, tail - length * 0.012);
-    ctx.quadraticCurveTo(-body * 0.79, tail - length * 0.095, -body, tail - length * (family === 'heli' ? 0.46 : 0.20));
-    ctx.lineTo(-body, nose + length * 0.18);
-    ctx.bezierCurveTo(-body, nose + length * 0.10, -body * 0.92, nose + length * 0.015, 0, nose);
+  function decal(origin, u, v, normal, draw) {
+    decals.push({ origin, u, v, normal, draw });
+  }
+
+  if (family === 'vehicle') {
+    slab([[-radius, nose, 2.1], [radius, nose, 2.1], [radius, tail, 2.1], [-radius, tail, 2.1]], 1.7, '#e9deae', '#b2a66f');
+    slab([[-radius * .88, nose + 1, 2.17], [radius * .88, nose + 1, 2.17],
+      [radius * .88, nose + .38, 2.17], [-radius * .88, nose + .38, 2.17]], .1, glass);
+    slab([[-.18, -.25, 2.38], [.18, -.25, 2.38], [.18, .16, 2.38], [-.18, .16, 2.38]], .21, '#ed9c26');
+    return { faces, decals, metres: Math.max(length, span) * 1.15, family };
+  }
+
+  const bodyStations = [-.5, -.488, -.471, -.445, -.418, -.371, -.30, .24, .28, .336, .40, .46, .50];
+  const profile = [.018, .32, .57, .78, .91, .98, 1, 1, .99, .9, .68, .34, .045];
+  const upright = radius * (family === 'quad' && span > length ? 1.16 : 1);
+  tube(0, bodyStations.map((station, i) => [
+    station * length, base + Math.max(0, station - .27) * radius * 2.1,
+    radius * profile[i], upright * profile[i],
+  ]), 20, (row, angle) => {
+    const z = Math.sin(angle);
+    if (row === 4 && z > .27 && z < .90) return z > .65 ? '#375364' : glass;
+    if (paint.rear && row >= 9) {
+      if (row === 9 && paint.badge === 'kangaroo') return z > .37 ? paint.rear : '#c6cdd0';
+      return paint.rear;
+    }
+    if (paint.stripe && row > 3 && row < 12 && Math.abs(z) < .29) return paint.stripe[z < 0 ? 1 : 0] ?? paint.stripe[0];
+    if (z < -.42) return paint.body === '#f9f8ef' ? '#b5bec0' : paint.body;
+    return paint.body;
   });
 
-  const windscreen = nose + length * 0.082;
-  polygon([[-body * 0.68, windscreen + length * 0.016], [-body * 0.33, windscreen],
-    [body * 0.33, windscreen], [body * 0.68, windscreen + length * 0.016],
-    [body * 0.56, windscreen + length * 0.031], [0, windscreen + length * 0.020],
-    [-body * 0.56, windscreen + length * 0.031]], '#233a47', null);
-  line(0, windscreen, 0, windscreen + length * 0.019, '#9eb0b0', width * 0.065);
-
   for (const side of [-1, 1]) {
-    const x = body * 0.73 * side;
-    line(x, nose + length * 0.19, x, tail - length * 0.26, accent, width * 0.11);
-    for (let y = nose + length * 0.19; y < tail - length * 0.26; y += Math.max(length / 32, 0.55)) {
-      ellipse(x - side * width * 0.12, y, width * 0.053, width * 0.075, '#35484f');
+    const wingRoot = -length * (prop ? .16 : .15);
+    const tip = side * span / 2;
+    const sweep = prop ? .072 : family === 'wide' ? .275 : family === 'quad' ? .24 : .216;
+    const wingTip = wingRoot + length * sweep;
+    const height = prop ? base + radius * .75 : base - radius * .43;
+    const inner = side * radius * .62;
+
+    if (family !== 'heli') {
+      const planform = [
+        [inner, wingRoot, height], [tip * .44, wingRoot + length * .075, height + .29],
+        [tip * .955, wingTip, height + width * .35], [tip, wingTip + length * .024, height + width * .36],
+        [tip * .66, length * (prop ? .023 : .132), height + width * .23],
+        [tip * .38, length * (prop ? .046 : .16), height + .28], [inner, length * .19, height],
+      ];
+      const wingSkin = slab(planform, width * .145, alloy, '#77898f');
+      wingSkin.ink = { origin: [inner, wingRoot, height], u: [tip - inner, 0, width * .35],
+        v: [0, length * .34, 0], draw(ctx, detail) {
+          if (!detail) return;
+          ctx.lineWidth = .0075;
+          ctx.strokeStyle = '#566b745e';
+          for (const [start, end] of [[.11, .35], [.35, .61], [.61, .85]]) {
+            ctx.beginPath();
+            ctx.moveTo(start, .87 - start * .31);
+            ctx.lineTo(end, .87 - end * .31);
+            ctx.lineTo(end + .028, .77 - end * .26);
+            ctx.lineTo(start + .022, .76 - start * .26);
+            ctx.closePath();
+            ctx.stroke();
+          }
+          ctx.strokeStyle = '#f9fbecbb';
+          ctx.beginPath();
+          ctx.moveTo(.06, .074);
+          ctx.quadraticCurveTo(.45, .16, .94, sweep / .34 + .019);
+          ctx.stroke();
+          ctx.strokeStyle = '#75878c62';
+          ctx.beginPath();
+          ctx.moveTo(.20, .28);
+          ctx.lineTo(.70, .40);
+          ctx.lineTo(.83, .51);
+          ctx.stroke();
+        } };
+      slab([[tip * .42, length * .137, height + .36], [tip * .86, wingTip + length * .038, height + width * .32],
+        [tip * .86, wingTip + length * .027, height + width * .33], [tip * .38, length * .106, height + .37]], .05, '#a0aeb2');
+      const fin = prop ? .43 : family === 'wide' ? .60 : .92;
+      const winglet = [[tip * .965, wingTip - .55, height + width * .35],
+        [tip * 1.015, wingTip + .14, height + width * fin],
+        [tip * 1.024, wingTip + 1.02, height + width * (fin - .05)], [tip * .995, wingTip + length * .026, height + width * .35]];
+      face(winglet, paint.tip ?? '#637b87');
+      face([...winglet].reverse(), paint.tip ?? '#637b87');
+      const lamp = side < 0 ? '#f88473' : '#79eeb5';
+      const lx = tip * .963, ly = wingTip + length * .013, lz = height + width * .39;
+      slab([[lx - .26, ly - .2, lz], [lx + .26, ly - .2, lz], [lx + .26, ly + .2, lz], [lx - .26, ly + .2, lz]], .09, lamp);
+
+      const tTail = prop || family === 'rearJet';
+      const hz = tTail ? base + radius * 2.06 : base + radius * .22;
+      slab([[inner, tail - length * .205, hz], [tip * .38, tail - length * .117, hz + radius * .15],
+        [tip * .40, tail - length * .064, hz + radius * .20], [inner, tail - length * .057, hz]],
+      radius * .12, alloy, '#87999e');
+
+      function motor(across, start, scale, center) {
+        const rad = width * scale;
+        const end = start + length * (prop ? .19 : .139);
+        const engineX = side * across;
+        const attach = height + radius * .11;
+        slab([[engineX - rad * .28, start + rad * .40, attach], [engineX + rad * .28, start + rad * .40, attach],
+          [engineX + rad * .25, end - rad * .22, attach], [engineX - rad * .25, end - rad * .22, attach]],
+        Math.max(.12, attach - center), '#aebbbd', '#718589');
+        const rows = tube(side * across, [
+          [start, center, rad * .86, rad * .86], [start + rad * .22, center, rad * .97, rad * .97],
+          [start + width * .28, center, rad, rad], [end - width * .30, center, rad * .83, rad * .83],
+          [end, center, rad * .57, rad * .57],
+        ], 14, (row) => row === 1 || row === 4 ? titanium : paint.engine ?? paint.body);
+        const intake = face(rows[0], '#435a60');
+        face([...rows.at(-1)].reverse(), '#465960');
+        intake.ink = { origin: [engineX, start - .015, center], u: [rad * .81, 0, 0], v: [0, 0, -rad * .81], draw(ctx) {
+          ctx.fillStyle = '#23383f';
+          ctx.beginPath();
+          ctx.arc(0, 0, .96, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#586e71';
+          ctx.lineWidth = .09;
+          for (let i = 0; i < 7; i++) {
+            ctx.rotate(Math.PI * 2 / 7);
+            ctx.beginPath();
+            ctx.moveTo(.23, 0);
+            ctx.lineTo(.8, .26);
+            ctx.stroke();
+          }
+          ctx.fillStyle = '#b7c3be';
+          ctx.beginPath();
+          ctx.arc(0, 0, .24, 0, Math.PI * 2);
+          ctx.fill();
+        } };
+        if (family === 'prop') {
+          const y = start - width * .15;
+          const blade = [[engineX - width * .71, y, center - .12], [engineX + width * .74, y, center + .10],
+            [engineX + width * .70, y, center + .22], [engineX - width * .72, y, center + .04]];
+          face(blade, '#394b51');
+          face([...blade].reverse(), '#394b51');
+        }
+      }
+
+      if (family === 'rearJet') motor(radius * 1.49, length * .234, .28, base + radius * .05);
+      else if (family !== 'light') {
+        const motorHeight = prop ? height - radius * .10 : height - radius * .39;
+        motor(span * .202, wingRoot - length * .065, prop ? .25 : .31, motorHeight);
+        if (family === 'quad') motor(span * .337, wingRoot + length * .014, .287, motorHeight + radius * .08);
+      }
     }
-    for (const y of [nose + length * 0.16, tail - length * 0.24]) {
-      line(x * 0.78, y, x, y, '#576b67', width * 0.10);
+
+    if (family === 'heli') continue;
+    const gear = side * radius * .96;
+    slab([[gear - .35, length * .082, .76], [gear + .35, length * .082, .76],
+      [gear + .35, length * .116, .76], [gear - .35, length * .116, .76]], .76, rubber);
+
+    const horizon = Math.sin(Math.PI / 6);
+    const labelRadius = radius * .88;
+    // Mirrored side panels keep titles readable when an aircraft turns.
+    const yStart = side === 1 ? nose + length * .37 : nose + length * .16;
+    decal([side * labelRadius, yStart, base + upright * (horizon + .17)], [0, -side * length * .215, 0],
+      [side * radius * .18, 0, -upright * .52], [side * .87, 0, .5], (ctx, detail) => {
+        if (!paint.title || !detail) return;
+        ctx.fillStyle = paint.ink ?? '#283a4b';
+        ctx.font = 'bold .92px Arial, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(paint.title, .5, .61, 1);
+      });
+    const windowRows = family === 'quad' && span > length ? [.12, .49] : [.13];
+    for (const row of windowRows) {
+      decal([side * radius * (row > .4 ? .87 : .98), nose + length * .159, base + upright * row],
+        [0, length * .58, 0], [0, 0, -width * .10], [side, 0, row], (ctx, detail) => {
+          if (!detail) return;
+          ctx.fillStyle = '#425561';
+          for (let i = 0; i < (length > 55 ? 30 : 23); i++) ctx.fillRect(i / (length > 55 ? 30 : 23), 0, .013, .49);
+          ctx.strokeStyle = '#647985';
+          ctx.lineWidth = .016;
+          for (const x of [0, .46, .94]) ctx.strokeRect(x, -.21, .029, .95);
+        });
     }
   }
-
-  polygon([[-body * 0.30, tail - length * 0.20], [body * 0.13, tail - length * 0.18],
-    [body * 0.68, tail - length * 0.075], [body * 0.28, tail - length * 0.02],
-    [-body * 0.23, tail - length * 0.03]], accent, '#4a5b59', 0.17);
-  line(-body * 0.13, tail - length * 0.17, body * 0.11, tail - length * 0.05, '#f4eee0', width * 0.082);
 
   if (family === 'heli') {
-    ellipse(0, -length * 0.10, span * 0.45, span * 0.43, '#75918c30');
-    line(-span * 0.43, -length * 0.19, span * 0.43, -length * 0.03, '#3d565b', width * 0.10);
-    line(-span * 0.12, -length * 0.46, span * 0.12, length * 0.29, '#536964', width * 0.08);
-    ellipse(0, -length * 0.10, width * 0.23, width * 0.23, accent);
+    const across = span * .47;
+    slab([[-across, -1, base + radius * 1.46], [across, -1, base + radius * 1.46],
+      [across, -.68, base + radius * 1.46], [-across, -.68, base + radius * 1.46]], .08, '#475b60');
   }
-  return canvas.toDataURL();
+
+  const finStart = tail - length * .233;
+  const finSpan = length * .222;
+  const finHeight = Math.max(width * 1.39, length * .121);
+  for (const side of [-1, 1]) {
+    const x = side * radius * .135;
+    const z = base + radius * .34;
+    let fin = [[x, finStart, z], [x, finStart + finSpan * .46, z + finHeight],
+      [x, finStart + finSpan * .74, z + finHeight * .99], [x, finStart + finSpan, z]];
+    if (normalFor(fin)[0] * side < 0) fin = fin.reverse();
+    const panel = face(fin, paint.tail);
+    const mirrored = side === 1;
+    const start = mirrored ? finStart + finSpan : finStart;
+    panel.ink = { origin: [x + side * .025, start, z + finHeight], u: [0, -side * finSpan, 0], v: [0, 0, -finHeight], draw(ctx) {
+      const outline = [[0, 1], [.46, 0], [.74, .01], [1, 1]];
+      ctx.beginPath();
+      ctx.moveTo(mirrored ? 1 : 0, 1);
+      for (const [u, v] of outline.slice(1)) ctx.lineTo(mirrored ? 1 - u : u, v);
+      ctx.closePath();
+      ctx.clip();
+      paintTailBadge(ctx, paint.badge, mirrored);
+    } };
+  }
+
+  slab([[-.27, nose + length * .19, .66], [.27, nose + length * .19, .66],
+    [.27, nose + length * .216, .66], [-.27, nose + length * .216, .66]], .66, rubber);
+  return { faces, decals, metres: Math.max(length, span) * 1.15, family };
+}
+
+export function renderAircraft(canvas, art, { heading, pitch, detail }) {
+  const dimension = detail ? 360 : 96;
+  if (canvas.width !== dimension) canvas.width = canvas.height = dimension;
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, dimension, dimension);
+  ctx.translate(dimension * .5, dimension * .5);
+  ctx.scale(dimension / art.metres, dimension / art.metres);
+
+  const angle = heading * Math.PI / 180;
+  const sin = Math.sin(angle), cos = Math.cos(angle);
+  const tilt = Math.sqrt(1 - pitch * pitch);
+  const world = ([x, y, z]) => [x * cos - y * sin, x * sin + y * cos, z];
+  const screen = ([x, y, z]) => [x, y * pitch - z * tilt, y * tilt + z * pitch];
+  const project = (position) => screen(world(position));
+  const facing = (normal) => screen(world(normal))[2];
+  const drawables = [];
+
+  function paintOnSurface(mark) {
+    const [x, y] = project(mark.origin);
+    const u = project(mark.u);
+    const v = project(mark.v);
+    ctx.save();
+    ctx.transform(u[0], u[1], v[0], v[1], x, y);
+    mark.draw(ctx, detail);
+    ctx.restore();
+  }
+
+  ctx.beginPath();
+  for (const { points } of art.faces) {
+    const shadow = points.map((p) => {
+      const [x, y, z] = world(p);
+      return screen([x + z * .54, y + z * .42, 0]);
+    });
+    const area = shadow.reduce((s, p, i) => {
+      const q = shadow[(i + 1) % shadow.length];
+      return s + p[0] * q[1] - p[1] * q[0];
+    }, 0);
+    if (area < 0) shadow.reverse();
+    appendPath(ctx, shadow);
+  }
+  ctx.fillStyle = detail ? '#273a3742' : '#263a374b';
+  ctx.fill();
+
+  for (const face of art.faces) {
+    if (facing(face.normal) < .004) continue;
+    const points = face.points.map(project);
+    const depth = points.reduce((sum, point) => sum + point[2], 0) / points.length;
+    drawables.push({ depth, points, face });
+  }
+  drawables.sort((a, b) => a.depth - b.depth);
+  for (const { points, face } of drawables) {
+    const normal = world(face.normal);
+    const shade = .66 + Math.max(0, normal.reduce((sum, n, i) => sum + n * light[i], 0)) * .4;
+    const color = 'rgb(' + face.color.map((n) => Math.min(255, Math.round(n * shade))).join(',') + ')';
+    ctx.beginPath();
+    appendPath(ctx, points);
+    ctx.fillStyle = ctx.strokeStyle = color;
+    ctx.lineWidth = .115;
+    ctx.stroke();
+    ctx.fill();
+    if (face.ink) {
+      ctx.save();
+      ctx.clip();
+      paintOnSurface(face.ink);
+      ctx.restore();
+    }
+  }
+  if (detail) {
+    for (const decal of art.decals) {
+      if (facing(decal.normal) > .21) paintOnSurface(decal);
+    }
+  }
+}
+
+function appendPath(ctx, points) {
+  ctx.moveTo(points[0][0], points[0][1]);
+  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i][0], points[i][1]);
+  ctx.closePath();
 }
