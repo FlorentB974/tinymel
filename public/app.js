@@ -374,30 +374,49 @@ function popupHtml(d) {
     <a class="pop-link" href="https://globe.adsb.fi/?icao=${encodeURIComponent(d.hex)}" target="_blank" rel="noopener">history ↗</a>`;
 }
 
-const wrap360 = (t) => ((t % 360) + 360) % 360;
-const trackDelta = (from, to) => ((to - from + 540) % 360) - 180;
+const wrap360 = (angle) => ((angle % 360) + 360) % 360;
+const headingDelta = (from, to) => wrap360(to - from + 180) - 180;
+const reportedHeading = (d) => d.heading ?? d.track ?? null;
 
 function drawPlane(p) {
   if (!p.art) return;
   const detail = showAircraftDetail;
   const step = detail ? 3 : 7.5;
-  const bearing = wrap360(Math.round(p.disp.track / step) * step);
+  const heading = p.disp.heading;
+  const bearing = heading === null ? null : wrap360(Math.round(heading / step) * step);
   const key = `${basemapKey}/${detail}/${bearing}`;
   if (p.viewKey === key) return;
   p.viewKey = key;
+  p.el.classList.toggle('is-heading-unknown', bearing === null);
+  if (bearing === null) return;
   const camera = basemapKey === 'illustrated' ? miniatureAircraftCamera(bearing) : { heading: bearing, pitch: 1 };
   renderAircraft(p.canvas, p.art, { ...camera, detail });
 }
 
+function offsetMetres(a, b) {
+  const north = (b.lat - a.lat) * 111320;
+  const east = (b.lon - a.lon) * 111320 * Math.cos((a.lat * Math.PI) / 180);
+  return { east, north };
+}
+
 function metresBetween(a, b) {
-  const dy = (b.lat - a.lat) * 111320;
-  const dx = (b.lon - a.lon) * 111320 * Math.cos((a.lat * Math.PI) / 180);
-  return Math.hypot(dx, dy);
+  const { east, north } = offsetMetres(a, b);
+  return Math.hypot(east, north);
+}
+
+function movementHeading(a, b) {
+  if (b.gs === 0) return null;
+  const { east, north } = offsetMetres(a, b);
+  const distance = Math.hypot(east, north);
+  // Ignore position jitter and large jumps between reports.
+  if (distance < 15 || distance >= 15000) return null;
+  return wrap360(Math.atan2(east, north) * 180 / Math.PI);
 }
 
 /* -------------------------------------------------------------- planes */
 
 function createPlane(d) {
+  const heading = reportedHeading(d);
   const marker = L.marker([d.lat, d.lon], {
     icon: L.divIcon({
       className: 'ac-wrap',
@@ -423,7 +442,8 @@ function createPlane(d) {
     tag: el.querySelector('.tag'),
     trail: state.showTrails ? [[d.lat, d.lon]] : [],
     trailLine: null,
-    disp: { lat: d.lat, lon: d.lon, track: d.track ?? 0 },
+    heading,
+    disp: { lat: d.lat, lon: d.lon, heading },
     anim: null,
     missed: 0,
     band: null,
@@ -524,8 +544,8 @@ function upsert(d) {
 
   const p = existing;
   const jump = metresBetween(p.disp, d);
-  const fromTrack = p.disp.track ?? 0;
-  const toTrack = d.track ?? fromTrack;
+  p.heading = reportedHeading(d) ?? movementHeading(p.data, d) ?? p.heading;
+  const fromHeading = p.disp.heading ?? p.heading;
   const animate = !prefersReduced && jump < 15000;
 
   p.data = d;
@@ -534,14 +554,18 @@ function upsert(d) {
 
   if (animate) {
     p.anim = {
-      from: { ...p.disp },
-      to: { lat: d.lat, lon: d.lon, track: fromTrack + trackDelta(fromTrack, toTrack) },
+      from: { ...p.disp, heading: fromHeading },
+      to: {
+        lat: d.lat,
+        lon: d.lon,
+        heading: fromHeading === null ? null : fromHeading + headingDelta(fromHeading, p.heading),
+      },
       start: now,
       dur: CFG.refreshMs,
     };
   } else {
     p.anim = null;
-    p.disp = { lat: d.lat, lon: d.lon, track: wrap360(toTrack) };
+    p.disp = { lat: d.lat, lon: d.lon, heading: p.heading };
     p.marker.setLatLng([d.lat, d.lon]);
     drawPlane(p);
   }
@@ -571,12 +595,14 @@ function frame(ts) {
     const a = p.anim;
     if (!a) continue;
     const k = Math.min(1, (ts - a.start) / a.dur);
-    const track = a.from.track + (a.to.track - a.from.track) * k;
+    const heading = a.from.heading === null
+      ? null
+      : wrap360(a.from.heading + (a.to.heading - a.from.heading) * k);
 
     p.disp = {
       lat: a.from.lat + (a.to.lat - a.from.lat) * k,
       lon: a.from.lon + (a.to.lon - a.from.lon) * k,
-      track,
+      heading,
     };
     p.marker.setLatLng([p.disp.lat, p.disp.lon]);
     drawPlane(p);

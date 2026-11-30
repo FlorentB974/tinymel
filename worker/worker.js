@@ -44,6 +44,7 @@ function toView(a) {
     altGeom: typeof a.alt_geom === 'number' ? a.alt_geom : null,
     gs: typeof a.gs === 'number' ? a.gs : null,
     track: typeof a.track === 'number' ? a.track : null,
+    heading: Number.isFinite(a.true_heading) ? a.true_heading : null,
     vs: typeof a.baro_rate === 'number' ? a.baro_rate : typeof a.geom_rate === 'number' ? a.geom_rate : null,
     squawk: a.squawk ?? '',
     category: a.category ?? '',
