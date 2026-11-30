@@ -108,8 +108,8 @@ contributors (ODbL) — the code is MIT, the database keeps its own terms. See
 mapped gate identifiers, terminal heights, road widths, lane counts, crossings,
 bridge levels, and parking bays where available. The road model includes mapped
 covered connections above ground. The renderer aligns inferred parking bays
-with mapped aisles. Roof surfaces, some ground markings, and taxiway lights
-are illustrated. Regenerate the data with
+with mapped aisles using outlines computed by the data bake. Roof surfaces,
+some ground markings, and taxiway lights are illustrated. Regenerate the data with
 `python3 scripts/bake-scene.py west.osm core.osm east.osm northwest.osm north.osm south.osm`.
 Fetch those XML extracts from the [OpenStreetMap map API](https://api.openstreetmap.org/api/0.6/map)
 using the following `bbox` values in the same order.

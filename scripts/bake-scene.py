@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import subprocess
 import xml.etree.ElementTree as ET
 from math import isfinite
 from pathlib import Path
@@ -158,8 +159,16 @@ def main():
     parser.add_argument('osm', type=Path, nargs='+')
     args = parser.parse_args()
     scene = extract(args.osm)
-    out = Path(__file__).resolve().parents[1] / 'public' / 'scene.json'
-    out.write_text(json.dumps(scene, separators=(',', ':')) + '\n', encoding='utf-8')
+    here = Path(__file__).resolve().parent
+    output = subprocess.run(
+        ['node', here / 'parking-layout.mjs'],
+        input=json.dumps(scene, separators=(',', ':')),
+        text=True,
+        stdout=subprocess.PIPE,
+        check=True,
+    ).stdout
+    out = here.parent / 'public' / 'scene.json'
+    out.write_text(output, encoding='utf-8')
     print(f'Wrote {out.relative_to(out.parents[1])} ({out.stat().st_size:,} bytes)')
 
 

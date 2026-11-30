@@ -1,5 +1,3 @@
-import { parkingBays } from './parking-scene.js';
-
 // The affine projection keeps the airport, aircraft, and Leaflet interactions
 // in the same coordinate system while giving the miniature an oblique view.
 const LAND_COLORS = {
@@ -71,6 +69,14 @@ export function miniatureAircraftCamera(track) {
   return { heading: track - ANGLE * 180 / Math.PI, pitch: PITCH_SCALE };
 }
 
+function makePath(points, close = false) {
+  const path = new Path2D();
+  path.moveTo(...points[0]);
+  for (const point of points.slice(1)) path.lineTo(...point);
+  if (close) path.closePath();
+  return path;
+}
+
 export function makeAirportScene(L, airport, scene, crs) {
   const [[south, west], [north, east]] = scene.bounds;
   const corners = [[north, west], [north, east], [south, east], [south, west]];
@@ -84,6 +90,8 @@ export function makeAirportScene(L, airport, scene, crs) {
   const coverage = L.bounds(ground);
   const boundsCache = new WeakMap();
   const pointsCache = new WeakMap();
+  const parkingMarkings = scene.parkingMarkings ?? [[corners, [], scene.parkingSpaces ?? []]];
+  const parkingPaths = new WeakMap();
   const roadEnds = new Map();
   for (const [kind, , , , level, coords] of scene.roads) {
     if (kind === 'crossing') continue;
@@ -120,6 +128,23 @@ export function makeAirportScene(L, airport, scene, crs) {
     return boundsCache.get(coords).intersects(window);
   }
 
+  function parkingInView(visible) {
+    const groups = [];
+    for (const group of parkingMarkings) {
+      const [bounds, inferred, mapped] = group;
+      if (!visible(bounds)) continue;
+      if (!parkingPaths.has(group)) {
+        const bays = new Path2D();
+        const outlines = new Path2D();
+        for (const coords of inferred) bays.addPath(makePath(projectedPoints(coords)));
+        for (const coords of mapped) outlines.addPath(makePath(projectedPoints(coords), true));
+        parkingPaths.set(group, [bays, outlines]);
+      }
+      groups.push(parkingPaths.get(group));
+    }
+    return groups;
+  }
+
   let overview = null;
   const overviewScale = 0.34;
   function prepareOverview() {
@@ -133,6 +158,7 @@ export function makeAirportScene(L, airport, scene, crs) {
     paintScene(ctx, airport, scene, ground, coverage, overviewScale, project, {
       points: projectedPoints,
       visible: () => true,
+      parkingInView,
     }, textures, roadEnds);
     overview = canvas;
     return overview;
@@ -152,6 +178,7 @@ export function makeAirportScene(L, airport, scene, crs) {
       this._container.remove();
       this._overview.remove();
       this._container = this._ctx = this._overview = null;
+      this._paintedView = null;
     },
 
     _moveOverview(center, zoom) {
@@ -167,19 +194,31 @@ export function makeAirportScene(L, airport, scene, crs) {
 
     _update() {
       if (this._map._animatingZoom && this._bounds) return;
+      const size = this._map.getSize();
+      const pixelOrigin = this._map.getPixelOrigin();
+      const density = Math.min(window.devicePixelRatio || 1, 2);
+      const last = this._paintedView;
+      if (last && last.density === density && last.zoom === this._map.getZoom()
+        && last.size.equals(size) && last.origin.equals(pixelOrigin)) {
+        // The canvas moves with Leaflet during a pan. Its padding already
+        // covers small moves, so keep the existing paint until the user needs more.
+        const viewport = L.bounds(this._map.containerPointToLayerPoint([0, 0]), this._map.containerPointToLayerPoint(size));
+        if (this._bounds.contains(viewport)) return;
+      }
+
       L.Renderer.prototype._update.call(this);
       this._moveOverview(this._center, this._zoom);
       const canvas = this._container;
       const { x: width, y: height } = this._bounds.getSize();
-      const density = Math.min(window.devicePixelRatio || 1, 2);
       L.DomUtil.setPosition(canvas, this._bounds.min);
       canvas.width = Math.ceil(width * density);
       canvas.height = Math.ceil(height * density);
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
+      this._paintedView = { size, density, origin: pixelOrigin, zoom: this._zoom };
 
       const scale = this._map.getZoomScale(this._zoom, DRAWING_ZOOM);
-      const corner = this._map.getPixelOrigin().add(this._bounds.min).divideBy(scale).subtract(origin);
+      const corner = pixelOrigin.add(this._bounds.min).divideBy(scale).subtract(origin);
       const windowBounds = L.bounds(corner, corner.add(L.point(width / scale, height / scale)));
       if (!coverage.intersects(windowBounds)) return;
       const visible = L.bounds(
@@ -191,6 +230,7 @@ export function makeAirportScene(L, airport, scene, crs) {
       paintScene(this._ctx, airport, scene, ground, visible, scale, project, {
         points: projectedPoints,
         visible: (coords) => touchesWindow(coords, padded),
+        parkingInView,
       }, textures, roadEnds);
     },
   });
@@ -203,18 +243,10 @@ export function makeAirportScene(L, airport, scene, crs) {
 }
 
 function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project, geometry, textures, roadEnds) {
-  const { points, visible } = geometry;
+  const { points, visible, parkingInView } = geometry;
   const metre = METRE;
   const detail = scale > 1.1;
   const surface = (kind, fallback) => detail ? ctx.createPattern(textures[kind], 'repeat') : fallback;
-
-  function makePath(points, close = false) {
-    const path = new Path2D();
-    path.moveTo(...points[0]);
-    for (const point of points.slice(1)) path.lineTo(...point);
-    if (close) path.closePath();
-    return path;
-  }
 
   function fill(path, color) {
     ctx.fillStyle = color;
@@ -514,26 +546,11 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
       stroke(yard, '#b9bba8', .65);
     }
     if (!detail) return;
-    const unpitch = ([x, y]) => [x, y / PITCH_SCALE];
-    const parkingAisles = scene.roads.filter(([kind, , , , grade, coords]) =>
-      kind === 'parking-aisle' && grade === 0 && visible(coords))
-      .map(([, width, , , , coords]) => ({ width: width * metre, points: points(coords).map(unpitch) }));
-    const mapped = scene.parkingSpaces.filter(visible);
-    const mappedCenters = mapped.map((coords) => {
-      const { x, y } = L.bounds(points(coords)).getCenter();
-      return unpitch([x, y]);
-    });
-    const markings = new Path2D();
-    for (const [orientation, coords] of lots) {
-      for (const bay of parkingBays(points(coords).map(unpitch), parkingAisles, mappedCenters, orientation, metre)) {
-        markings.moveTo(bay[0][0], bay[0][1] * PITCH_SCALE);
-        for (const [x, y] of bay.slice(1)) markings.lineTo(x, y * PITCH_SCALE);
-      }
+    const markings = parkingInView(visible);
+    for (const [inferred] of markings) stroke(inferred, '#d0d0ba', .155);
+    for (const [, mapped] of markings) {
+      stroke(mapped, '#e1dfca', .19);
     }
-    stroke(markings, '#d0d0ba', .155);
-    const actual = new Path2D();
-    for (const coords of mapped) actual.addPath(makePath(points(coords), true));
-    stroke(actual, '#e1dfca', .19);
   }
 
   drawParking();
