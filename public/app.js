@@ -9,17 +9,10 @@ const CFG = {
   airportBounds: [[-37.6877, 144.8197], [-37.6513, 144.8554]],
   refreshMs: 5000,
   radiusNm: 15,
-  trailMax: 40,
   stalePolls: 3,
 };
 
 const BAND = { GROUND: 'b-ground', LOW: 'b-low', MID: 'b-mid', HIGH: 'b-high' };
-const BAND_COLOR = {
-  [BAND.GROUND]: '#aa5808',
-  [BAND.LOW]: '#38743a',
-  [BAND.MID]: '#1b6886',
-  [BAND.HIGH]: '#694790',
-};
 
 const $ = (id) => document.getElementById(id);
 
@@ -45,7 +38,6 @@ const state = {
   selected: null,
   showGround: true,
   showLabels: true,
-  showTrails: true,
   lastOk: 0,
   error: '',
   paused: false,
@@ -196,7 +188,6 @@ const airportLayer = L.layerGroup([], {
   attribution: 'Airport geometry © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
 });
 const sceneLabels = L.layerGroup();
-const trailLayer = L.layerGroup().addTo(map);
 
 function setBasemap(key) {
   cameraZoom.stop();
@@ -476,8 +467,6 @@ function createPlane(d) {
     art: null,
     viewKey: '',
     tag: el.querySelector('.tag'),
-    trail: state.showTrails ? [[d.lat, d.lon]] : [],
-    trailLine: null,
     heading,
     standHeading: heading === null ? parkingHeading(d) : null,
     disp: { lat: d.lat, lon: d.lon, heading },
@@ -523,7 +512,6 @@ function paint(p) {
     if (p.band) p.el.classList.remove(p.band);
     p.el.classList.add(b);
     p.band = b;
-    p.trailLine?.setStyle({ color: BAND_COLOR[b] });
   }
 
   const name = d.flight || d.reg;
@@ -545,29 +533,6 @@ function paint(p) {
 
 function updateLabelVisibility(p) {
   p.tag.classList.toggle('is-hidden', !state.showLabels || map.getZoom() < 12.5 || (!state.showGround && isGround(p.data)));
-}
-
-function updateTrail(p) {
-  if (!state.showTrails) return;
-  const d = p.data;
-  const last = p.trail[p.trail.length - 1];
-
-  if (!last || metresBetween({ lat: last[0], lon: last[1] }, d) > 40) {
-    p.trail.push([d.lat, d.lon]);
-    if (p.trail.length > CFG.trailMax) p.trail.shift();
-  }
-  if (p.trail.length < 2) return;
-
-  if (!p.trailLine) {
-    p.trailLine = L.polyline(p.trail, {
-      color: BAND_COLOR[p.band],
-      weight: 1.2,
-      opacity: 0.65,
-      interactive: false,
-    }).addTo(trailLayer);
-  } else {
-    p.trailLine.setLatLngs(p.trail);
-  }
 }
 
 function upsert(d) {
@@ -610,7 +575,6 @@ function upsert(d) {
   }
 
   paint(p);
-  updateTrail(p);
 }
 
 function sweep(seen) {
@@ -621,7 +585,6 @@ function sweep(seen) {
     if (p.missed < CFG.stalePolls) continue;
 
     map.removeLayer(p.marker);
-    p.trailLine?.remove();
     state.planes.delete(hex);
     if (state.selected === hex) state.selected = null;
   }
@@ -855,21 +818,6 @@ toggleChip('toggle-ground', 'showGround', () => {
 
 toggleChip('toggle-labels', 'showLabels', () => {
   for (const p of state.planes.values()) updateLabelVisibility(p);
-});
-
-toggleChip('toggle-trails', 'showTrails', () => {
-  if (!state.showTrails) {
-    trailLayer.clearLayers();
-    for (const p of state.planes.values()) {
-      p.trail = [];
-      p.trailLine = null;
-    }
-  } else {
-    for (const p of state.planes.values()) {
-      p.trail = [[p.disp.lat, p.disp.lon]];
-      updateTrail(p);
-    }
-  }
 });
 
 $('basemap').addEventListener('change', (ev) => {

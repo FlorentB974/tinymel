@@ -39,7 +39,6 @@ npm test
 | --- | --- |
 | **Ground** | Show/hide aircraft on the ground (the apron gets busy) |
 | **Labels** | Callsign + altitude labels next to each aircraft |
-| **Trails** | Fading breadcrumb trail behind each aircraft |
 | **Map view** | Switch between the 3D miniature, Esri satellite imagery and the Esri dark map |
 | **Traffic** | Slide-out list, sorted ground-first then by altitude; click to jump |
 | **Centre on airport** | Return to the view of both runways |
@@ -96,8 +95,8 @@ Esri World Imagery and Esri Dark Gray Canvas load tiles on demand.
 | `CACHE_MS` | `2000` | Upstream cache / minimum poll interval, ms |
 | `ALLOWED_ORIGIN` | `*` | CORS origin for `/api/*`; set it to the Pages origin in production |
 
-Client-side constants (poll interval, trail length) live in `CFG` at the top of
-`public/app.js`.
+Client-side constants (poll interval, map radius, stale tolerance) live in `CFG`
+at the top of `public/app.js`.
 
 ## Airport geometry
 
