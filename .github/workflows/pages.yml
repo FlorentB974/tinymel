@@ -1,5 +1,4 @@
-# Publishes public/ to GitHub Pages. The page itself is static; the live feed
-# comes from the tiny proxy in worker/ (see README → Static hosting).
+# Publishes the static public/ directory. The Node API holds the weather key.
 name: pages
 
 on:
@@ -25,6 +24,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - name: Set the public weather API URL
+        env:
+          WEATHER_API_URL: ${{ vars.TINYMEL_WEATHER_API_URL }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs';
+
+          const value = process.env.WEATHER_API_URL?.trim();
+          if (value) {
+            if (!URL.canParse(value)) throw new Error('TINYMEL_WEATHER_API_URL must be a valid HTTPS base URL');
+            const url = new URL(value);
+            if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+              throw new Error('TINYMEL_WEATHER_API_URL must be a public HTTPS base URL');
+            }
+            const file = 'public/index.html';
+            const html = readFileSync(file, 'utf8');
+            const emptyMeta = '<meta name="tinymel-weather-api" content="" />';
+            if (!html.includes(emptyMeta)) throw new Error('Weather API meta tag is missing');
+            const escaped = url.href.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+            const meta = `<meta name="tinymel-weather-api" content="${escaped}" />`;
+            writeFileSync(file, html.replace(emptyMeta, () => meta));
+          }
+          NODE
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public
