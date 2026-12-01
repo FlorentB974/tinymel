@@ -12,7 +12,7 @@ operator's representative fleet livery when the feed identifies a supported
 airline. Special liveries depend on the individual aircraft. The mouse wheel
 and trackpad zoom continuously around the pointer.
 
-![tinymel screenshot](docs/screenshot.jpg)
+![TinyMel showing live traffic over the 3D miniature of Melbourne Airport](docs/screenshot.jpg)
 
 ## Run it
 
@@ -48,7 +48,10 @@ blue = below 15,000 ft, purple = above. Click any aircraft for type, registratio
 altitude, ground speed, track, vertical rate, squawk and operator; the popup links
 out to the aircraft's history.
 
-Satellite and dark map screenshots from before the redesign:
+The same feed on the two alternative map views — Esri satellite imagery and the
+Esri dark canvas:
+
+![satellite basemap](docs/screenshot-satellite.jpg)
 
 ![dark basemap](docs/screenshot-dark.jpg)
 
