@@ -12,6 +12,11 @@ operator's representative fleet livery when the feed identifies a supported
 airline. Special liveries depend on the individual aircraft. The mouse wheel
 and trackpad zoom continuously around the pointer.
 
+The **Weather** panel shows the latest YMML observation (METAR or SPECI) and
+the TAF forecast in Melbourne time. The 3D miniature can illustrate wind,
+cloud cover, rain and daylight. Select a prevailing forecast period to preview
+its weather while aircraft continue to update live.
+
 ![tinymel screenshot](docs/screenshot.jpg)
 
 ## Run it
@@ -33,6 +38,15 @@ npx playwright install chromium
 npm test
 ```
 
+### Local weather
+
+With Node 22 or later, copy `.env.example` to `.env`, put your CheckWX key in
+`CHECKWX_API_KEY`, and run `npm run dev:weather`. The local app uses the
+same-origin Node API. `.env` is Git-ignored and lives outside `public/`.
+If you already export `CHECKWX_API_KEY` in your shell, `npm start` and
+`npm run dev` also use it. With no key, the map and aircraft work and the
+weather panel shows that reports are unavailable. The tests use fixtures.
+
 ## Controls
 
 | Control | What it does |
@@ -42,6 +56,7 @@ npm test
 | **Trails** | Fading breadcrumb trail behind each aircraft |
 | **Map view** | Switch between the 3D miniature, Esri satellite imagery and the Esri dark map |
 | **Traffic** | Slide-out list, sorted ground-first then by altitude; click to jump |
+| **Weather** | Read YMML observations and forecasts, preview a forecast period or toggle the miniature effects |
 | **Centre on airport** | Return to the view of both runways |
 
 Colour is an altitude band: amber = on the ground, green = below 5,000 ft,
@@ -95,6 +110,11 @@ Esri World Imagery and Esri Dark Gray Canvas load tiles on demand.
 | `RADIUS_NM` | `15` | Search radius around YMML, nautical miles |
 | `CACHE_MS` | `2000` | Upstream cache / minimum poll interval, ms |
 | `ALLOWED_ORIGIN` | `*` | CORS origin for `/api/*`; set it to the Pages origin in production |
+| `CHECKWX_API_KEY` | unset | Optional weather API key, stored on the Node host |
+| `CHECKWX_METAR_CACHE_MS` | `900000` | How often the API can refresh the observation, ms |
+| `CHECKWX_TAF_CACHE_MS` | `3600000` | How often the API can refresh the forecast, ms |
+| `CHECKWX_TIMEOUT_MS` | `5000` | CheckWX request timeout, ms |
+| `WEATHER_OBSERVATION_MAX_AGE_MS` | `5400000` | Age at which an observation is marked old and miniature effects stop, ms |
 
 Client-side constants (poll interval, trail length) live in `CFG` at the top of
 `public/app.js`.
@@ -141,8 +161,9 @@ Two shapes, both exercised against the live feeds.
 works alone, or as a CORS-enabled API behind Pages.
 
 - **Render** — the repo carries a blueprint (`render.yaml`: free plan, Singapore,
-  `/healthz`, `ALLOWED_ORIGIN` preset). Dashboard → **New → Blueprint** → pick
-  `thomasWos/tinymel` → Apply. Free instances sleep after 15 min idle, so the
+  `/healthz`, `ALLOWED_ORIGIN` set to the TinyMel fork’s Pages origin).
+  Dashboard → **New → Blueprint** → select your TinyMel repository and apply.
+  Free instances sleep after 15 min idle, so the
   first load after a quiet spell waits ~40 s before the map fills in.
 - **Any VPS / Fly / Railway** — `PORT=8080 ALLOWED_ORIGIN=https://you.github.io npm start`
   behind a process manager or in Docker.
@@ -162,6 +183,25 @@ feed answered; hover it to see which host served.
 This path is the one to use if more than a couple of people will watch: adsb.fi
 allows ~1 request/second with no daily cap, and the 2 s server cache means a
 crowd still costs one upstream call per 2 s.
+
+#### Enable weather on GitHub Pages
+
+1. Deploy the Node API on an HTTPS host. Set `CHECKWX_API_KEY` in that host’s
+   environment. For an existing Render service, add it under **Environment**.
+   Set `ALLOWED_ORIGIN` to the Pages origin, including the scheme and host only
+   (for this fork, `https://florentb974.github.io`).
+2. In the GitHub repository’s **Settings → Secrets and variables → Actions →
+   Variables**, set `TINYMEL_WEATHER_API_URL` to the public HTTPS base URL of
+   the Node API. The Pages workflow writes this URL into the static HTML. If
+   the variable is unset, the frontend uses the configured primary API.
+3. Run the **pages** workflow to publish the URL, then open Weather on the
+   site. Keep the CheckWX key in the Node host’s environment and the Pages
+   variable limited to the API URL.
+
+The Node host requests weather independently of traffic. With the default
+refresh intervals, one continuously used instance schedules up to 120 CheckWX
+requests per day before restarts. Check your account’s allowance before
+enabling public weather. [CheckWX plans](https://www.checkwxapi.com/pricing)
 
 ### 2. Static host + Cloudflare Worker
 

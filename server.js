@@ -4,9 +4,10 @@
 // (upstream APIs send no CORS headers, so the browser cannot call them itself).
 
 import http from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, join, normalize as normalizePath, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createWeatherService } from './weather.js';
 
 const ROOT = fileURLToPath(new URL('./public/', import.meta.url));
 const PORT = Number(process.env.PORT ?? 5173);
@@ -124,26 +125,17 @@ function getTraffic(radius) {
   return cache.inflight;
 }
 
-function corsHeaders() {
+function corsHeaders(allowedOrigin) {
   return {
-    'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
+    'Access-Control-Allow-Origin': allowedOrigin,
     'Access-Control-Allow-Methods': 'GET, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
     'Access-Control-Max-Age': '86400',
-    ...(ALLOWED_ORIGIN === '*' ? {} : { Vary: 'Origin' }),
+    ...(allowedOrigin === '*' ? {} : { Vary: 'Origin' }),
   };
 }
 
-function send(res, status, body, headers = {}) {
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    ...corsHeaders(),
-    ...headers,
-  });
-  res.end(typeof body === 'string' ? body : JSON.stringify(body));
-}
-
-async function serveStatic(req, res, pathname) {
+async function serveStatic(res, pathname, send) {
   const rel = normalizePath(decodeURIComponent(pathname === '/' ? '/index.html' : pathname));
   const full = join(ROOT, rel);
   if (!full.startsWith(ROOT.replace(new RegExp(`${sep}$`), '') + sep)) {
@@ -164,11 +156,15 @@ async function serveStatic(req, res, pathname) {
   }
 }
 
-const server = http.createServer(async (req, res) => {
+async function handleRequest(req, res, cors, getWeather) {
   const url = new URL(req.url, `http://${req.headers.host ?? 'localhost'}`);
+  function send(res, status, body, headers = {}) {
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...cors, ...headers });
+    res.end(typeof body === 'string' ? body : JSON.stringify(body));
+  }
 
   if (req.method === 'OPTIONS') {
-    res.writeHead(204, corsHeaders());
+    res.writeHead(204, cors);
     return res.end();
   }
 
@@ -196,11 +192,25 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { icao: AIRPORT.icao, ...AIRPORT, radiusNm: RADIUS_NM, sources: SOURCES.map((s) => s.name) });
   }
 
-  return serveStatic(req, res, url.pathname);
-});
+  if (url.pathname === '/api/weather') {
+    if (req.method !== 'GET') return send(res, 405, { error: 'method not allowed' }, { Allow: 'GET, OPTIONS' });
+    return send(res, 200, await getWeather(), { 'Cache-Control': 'no-store' });
+  }
 
-server.listen(PORT, () => {
-  console.log(
-    `tinymel  →  http://localhost:${PORT}  (${AIRPORT.icao}, r=${RADIUS_NM}nm, CORS ${ALLOWED_ORIGIN})`,
-  );
-});
+  return serveStatic(res, url.pathname, send);
+}
+
+export function createServer({ env = process.env, fetchWeather = fetch, now = Date.now } = {}) {
+  const cors = corsHeaders((env.ALLOWED_ORIGIN ?? '*').trim());
+  const getWeather = createWeatherService({ icao: AIRPORT.icao, env, fetchWeather, now });
+  return http.createServer((req, res) => handleRequest(req, res, cors, getWeather));
+}
+
+const main = process.argv[1] && await realpath(process.argv[1]).catch(() => null);
+if (main === fileURLToPath(import.meta.url)) {
+  createServer().listen(PORT, () => {
+    console.log(
+      `tinymel  →  http://localhost:${PORT}  (${AIRPORT.icao}, r=${RADIUS_NM}nm, CORS ${ALLOWED_ORIGIN})`,
+    );
+  });
+}

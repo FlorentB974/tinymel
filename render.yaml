@@ -16,6 +16,8 @@ services:
       - key: NODE_VERSION
         value: "22"
       - key: ALLOWED_ORIGIN
-        value: https://thomaswos.github.io
+        value: https://florentb974.github.io
       - key: RADIUS_NM
         value: "15"
+      - key: CHECKWX_API_KEY
+        sync: false
