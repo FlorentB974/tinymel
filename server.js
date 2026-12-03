@@ -16,6 +16,9 @@ const RADIUS_NM = Number(process.env.RADIUS_NM ?? 15);
 // Upstreams: opendata.adsb.fi asks for <=1 req/s, api.adsb.lol allows ~500/day.
 // A server-side cache plus a >=2s floor keeps us polite with a 5s client poll.
 const CACHE_MS = Number(process.env.CACHE_MS ?? 2000);
+const WEATHER_CACHE_MS = 300_000;
+const ROUTE_CACHE_MS = 1_800_000;
+const ROUTE_CACHE_MAX = 300;
 // Set this to the Pages origin when the front end is hosted elsewhere.
 const ALLOWED_ORIGIN = (process.env.ALLOWED_ORIGIN ?? '*').trim();
 
@@ -124,6 +127,108 @@ function getTraffic(radius) {
   return cache.inflight;
 }
 
+let weatherCache = { at: 0, payload: null, inflight: null };
+
+async function fetchWeather() {
+  const res = await fetch(`https://aviationweather.gov/api/data/metar?ids=${AIRPORT.icao}&format=json`, {
+    headers: {
+      Accept: 'application/json',
+      'User-Agent': 'tinymel/0.1 (local airport viewer)',
+    },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const list = await res.json();
+  const m = Array.isArray(list) ? list[0] : null;
+  if (!m) throw new Error('empty METAR response');
+  return {
+    icao: AIRPORT.icao,
+    raw: m.rawOb ?? '',
+    observedAt: m.reportTime ?? (typeof m.obsTime === 'number' ? new Date(m.obsTime * 1000).toISOString() : null),
+    tempC: typeof m.temp === 'number' ? m.temp : null,
+    windDir: m.wdir === 'VRB' ? 'VRB' : typeof m.wdir === 'number' ? m.wdir : null,
+    windKt: typeof m.wspd === 'number' ? m.wspd : null,
+    gustKt: typeof m.wgst === 'number' ? m.wgst : null,
+    qnh: typeof m.altim === 'number' ? Math.round(m.altim) : null,
+    flightCategory: m.fltCat ?? '',
+    generated: Date.now(),
+  };
+}
+
+function getWeather() {
+  const now = Date.now();
+  if (weatherCache.payload && now - weatherCache.at < WEATHER_CACHE_MS) {
+    return Promise.resolve({ ...weatherCache.payload, cached: true });
+  }
+  weatherCache.inflight ??= fetchWeather()
+    .then((payload) => {
+      weatherCache = { at: Date.now(), payload, inflight: null };
+      return payload;
+    })
+    .catch((err) => {
+      weatherCache.inflight = null;
+      throw err;
+    });
+  return weatherCache.inflight;
+}
+
+const routeCache = new Map();
+const routeInflight = new Map();
+
+function normalizeRoute(callsign, body) {
+  const fr = body?.response?.flightroute;
+  if (!fr?.origin || !fr?.destination) return { callsign, unknown: true };
+  const place = (p) => ({
+    iata: p.iata_code ?? '',
+    icao: p.icao_code ?? '',
+    city: p.municipality || p.name || '',
+  });
+  return {
+    callsign,
+    airline: fr.airline?.name ?? '',
+    origin: place(fr.origin),
+    destination: place(fr.destination),
+  };
+}
+
+async function fetchRoute(callsign) {
+  const res = await fetch(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(callsign)}`, {
+    headers: {
+      Accept: 'application/json',
+      'User-Agent': 'tinymel/0.1 (local airport viewer)',
+    },
+    signal: AbortSignal.timeout(6000),
+  });
+  if (res.status === 404) return { callsign, unknown: true };
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return normalizeRoute(callsign, await res.json());
+}
+
+function getRoute(callsign) {
+  const now = Date.now();
+  const cached = routeCache.get(callsign);
+  if (cached && now - cached.at < ROUTE_CACHE_MS) {
+    return Promise.resolve(cached.payload);
+  }
+  if (!routeInflight.has(callsign)) {
+    const req = fetchRoute(callsign)
+      .then((payload) => {
+        if (routeCache.size >= ROUTE_CACHE_MAX) {
+          routeCache.delete(routeCache.keys().next().value);
+        }
+        routeCache.set(callsign, { at: Date.now(), payload });
+        routeInflight.delete(callsign);
+        return payload;
+      })
+      .catch((err) => {
+        routeInflight.delete(callsign);
+        throw err;
+      });
+    routeInflight.set(callsign, req);
+  }
+  return routeInflight.get(callsign);
+}
+
 function corsHeaders() {
   return {
     'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
@@ -192,8 +297,39 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  if (url.pathname === '/api/weather') {
+    try {
+      const payload = await getWeather();
+      return send(res, 200, payload, { 'Cache-Control': 'no-store' });
+    } catch (err) {
+      if (weatherCache.payload) {
+        return send(res, 200, { ...weatherCache.payload, stale: true }, { 'Cache-Control': 'no-store' });
+      }
+      return send(res, 502, { error: err.message });
+    }
+  }
+
+  if (url.pathname === '/api/route') {
+    const callsign = String(url.searchParams.get('callsign') ?? '').trim().toUpperCase();
+    if (!/^[A-Z0-9]{3,10}$/.test(callsign)) {
+      return send(res, 400, { error: 'invalid callsign' });
+    }
+    try {
+      const payload = await getRoute(callsign);
+      return send(res, 200, payload, { 'Cache-Control': 'private, max-age=1800' });
+    } catch (err) {
+      return send(res, 502, { error: err.message });
+    }
+  }
+
   if (url.pathname === '/api/meta') {
-    return send(res, 200, { icao: AIRPORT.icao, ...AIRPORT, radiusNm: RADIUS_NM, sources: SOURCES.map((s) => s.name) });
+    return send(res, 200, {
+      icao: AIRPORT.icao,
+      ...AIRPORT,
+      radiusNm: RADIUS_NM,
+      sources: SOURCES.map((s) => s.name),
+      features: ['weather', 'route'],
+    });
   }
 
   return serveStatic(req, res, url.pathname);
