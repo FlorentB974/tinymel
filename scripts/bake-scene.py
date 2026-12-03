@@ -167,9 +167,15 @@ def main():
         stdout=subprocess.PIPE,
         check=True,
     ).stdout
-    out = here.parent / 'public' / 'scene.json'
-    out.write_text(output, encoding='utf-8')
+    baked = json.loads(output)
+    detail = {'parkingMarkings': baked.pop('parkingMarkings', [])}
+    public_dir = here.parent / 'public'
+    out = public_dir / 'scene.json'
+    out_detail = public_dir / 'scene-detail.json'
+    out.write_text(json.dumps(baked, separators=(',', ':')), encoding='utf-8')
+    out_detail.write_text(json.dumps(detail, separators=(',', ':')), encoding='utf-8')
     print(f'Wrote {out.relative_to(out.parents[1])} ({out.stat().st_size:,} bytes)')
+    print(f'Wrote {out_detail.relative_to(out_detail.parents[1])} ({out_detail.stat().st_size:,} bytes)')
 
 
 if __name__ == '__main__':

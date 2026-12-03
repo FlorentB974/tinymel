@@ -208,6 +208,9 @@ function setBasemap(key) {
   }
   const north = key === 'illustrated' ? miniatureHeading(0) : 0;
   document.querySelector('.compass').style.setProperty('--north-angle', `${north}deg`);
+  rangeRing.setStyle({
+    color: key === 'illustrated' ? 'rgba(52, 76, 56, 0.22)' : 'rgba(86, 211, 200, 0.18)',
+  });
 
   if (key === 'illustrated') {
     if (scenery) {
@@ -231,9 +234,9 @@ function setBasemap(key) {
 }
 
 /* The range ring is the area we actually query, so the edge is honest. */
-L.circle(CFG.center, {
+const rangeRing = L.circle(CFG.center, {
   radius: CFG.radiusNm * 1852,
-  color: 'rgba(86, 211, 200, 0.15)',
+  color: 'rgba(52, 76, 56, 0.22)',
   weight: 1,
   dashArray: '3 9',
   fill: false,
@@ -248,7 +251,9 @@ async function loadAirport() {
       drawAirport(geometry);
       return geometry;
     }), scenePromise]);
-    scenery = makeAirportScene(L, airport, scene, miniatureCrs);
+    scenery = makeAirportScene(L, airport, scene, miniatureCrs, {
+      loadDetail: () => fetch('scene-detail.json').then(readJson),
+    });
     standLines = scene.stands;
     for (const plane of state.planes.values()) {
       if (plane.heading !== null) continue;
@@ -478,6 +483,7 @@ function createPlane(d) {
   marker.on('popupopen', () => {
     state.selected = d.hex;
     el.classList.add('is-selected');
+    marker.setPopupContent(popupHtml(p.data));
     renderList();
   });
 
@@ -528,7 +534,7 @@ function paint(p) {
   p.el.style.display = hidden ? 'none' : '';
   p.marker.getElement().style.pointerEvents = hidden ? 'none' : '';
 
-  p.marker.setPopupContent(popupHtml(d));
+  if (p.marker.isPopupOpen()) p.marker.setPopupContent(popupHtml(d));
 }
 
 function updateLabelVisibility(p) {
@@ -567,6 +573,7 @@ function upsert(d) {
       start: now,
       dur: CFG.refreshMs,
     };
+    startAnimation();
   } else {
     p.anim = null;
     p.disp = { lat: d.lat, lon: d.lon, heading: p.heading };
@@ -592,7 +599,17 @@ function sweep(seen) {
 
 /* ---------------------------------------------------------- animation */
 
+let rafId = 0;
+
+function startAnimation() {
+  if (!rafId && !state.paused) rafId = requestAnimationFrame(frame);
+}
+
 function frame(ts) {
+  rafId = 0;
+  let active = false;
+  const visibleBounds = map.getBounds().pad(0.25);
+
   for (const p of state.planes.values()) {
     const a = p.anim;
     if (!a) continue;
@@ -607,10 +624,12 @@ function frame(ts) {
       heading,
     };
     p.marker.setLatLng([p.disp.lat, p.disp.lon]);
-    drawPlane(p);
+    if (visibleBounds.contains([p.disp.lat, p.disp.lon])) drawPlane(p);
     if (k === 1) p.anim = null;
+    else active = true;
   }
-  requestAnimationFrame(frame);
+
+  if (active && !state.paused) startAnimation();
 }
 
 /* -------------------------------------------------------------- panel */
@@ -841,8 +860,18 @@ document.addEventListener('visibilitychange', () => {
   state.paused = document.hidden;
   if (state.paused) {
     clearTimeout(state.timer);
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
   } else {
     poll();
+    for (const p of state.planes.values()) {
+      if (p.anim) {
+        startAnimation();
+        break;
+      }
+    }
   }
 });
 
@@ -855,6 +884,13 @@ setInterval(() => {
   if (state.lastOk && Date.now() - state.lastOk > CFG.refreshMs * 4) setStatus('stale');
 }, 2000);
 
+map.on('moveend', () => {
+  const visibleBounds = map.getBounds().pad(0.25);
+  for (const p of state.planes.values()) {
+    if (visibleBounds.contains([p.disp.lat, p.disp.lon])) drawPlane(p);
+  }
+});
+
 map.on('zoomend', () => {
   showAircraftDetail = map.getZoom() >= 16.6;
   for (const p of state.planes.values()) {
@@ -864,7 +900,6 @@ map.on('zoomend', () => {
   updateSceneLabels();
 });
 
-requestAnimationFrame(frame);
 centreAirport();
 updateZoomControls();
 setBasemap($('basemap').value);
