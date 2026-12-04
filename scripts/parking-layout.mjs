@@ -140,11 +140,6 @@ export function bakeParking(scene) {
   return { ...data, parkingMarkings };
 }
 
-export function splitSceneDetail(bakedScene) {
-  const { parkingMarkings = [], ...baseScene } = bakedScene;
-  return { baseScene, detailScene: { parkingMarkings } };
-}
-
 // The Python extractor pipes its data through this step before writing scene.json.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const fragments = [];

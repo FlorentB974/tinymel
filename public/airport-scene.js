@@ -16,6 +16,10 @@ const PITCH_SCALE = 0.73;
 const COS = Math.cos(ANGLE);
 const SIN = Math.sin(ANGLE);
 const DRAWING_ZOOM = 16;
+// How long to wait before re-requesting scene-detail.json after a failed fetch, and
+// how many attempts to make before leaving the markings off until the next interaction.
+const DETAIL_RETRY_MS = 15000;
+const DETAIL_RETRY_MAX = 3;
 const METRE = 2 ** DRAWING_ZOOM * 256 / (40075016.69 * Math.cos(37.67 * Math.PI / 180));
 const GRAIN_DETAIL_DENSITY = 2;
 
@@ -120,6 +124,8 @@ export function makeAirportScene(L, airport, scene, crs, { loadDetail } = {}) {
   const pointsCache = new WeakMap();
   let parkingMarkings = scene.parkingMarkings ?? (scene.parkingSpaces ? [[corners, [], scene.parkingSpaces]] : null);
   let detailPromise = null;
+  let detailRetries = 0;
+  let detailTimer = 0;
   const parkingPaths = new WeakMap();
   const roadEnds = new Map();
   for (const [kind, , , , level, coords] of scene.roads) {
@@ -177,17 +183,31 @@ export function makeAirportScene(L, airport, scene, crs, { loadDetail } = {}) {
     return groups;
   }
 
+  // A failed detail fetch used to blank the markings for the rest of the session.
+  // Retry while the detailed view is still open, without touching the map.
+  function retryDetail(renderer) {
+    detailTimer = 0;
+    if (parkingMarkings !== null || !renderer._map || detailRetries >= DETAIL_RETRY_MAX) return;
+    if (renderer._map.getZoomScale(renderer._zoom, DRAWING_ZOOM) > 1.1) {
+      detailRetries += 1;
+      ensureDetail(renderer);
+    }
+  }
+
   function ensureDetail(renderer) {
     if (parkingMarkings !== null || !loadDetail || detailPromise) return;
     detailPromise = Promise.resolve()
       .then(loadDetail)
       .then((data) => {
+        detailRetries = 0;
         parkingMarkings = Array.isArray(data?.parkingMarkings) ? data.parkingMarkings : [];
         renderer._paintedView = null;
         if (renderer._map) renderer._update();
       })
       .catch(() => {
-        parkingMarkings = [];
+        // Leave parkingMarkings null so a later zoom or pan tries again.
+        detailPromise = null;
+        if (!detailTimer) detailTimer = setTimeout(() => retryDetail(renderer), DETAIL_RETRY_MS);
       });
   }
 
