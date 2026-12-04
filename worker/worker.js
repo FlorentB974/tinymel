@@ -69,13 +69,16 @@ async function fetchTraffic({ lat, lon, radius }) {
       const body = await res.json();
       const list = source.list(body);
       if (!Array.isArray(list)) throw new Error('unexpected payload shape');
+      const aircraft = list
+        .filter((a) => Number.isFinite(a.lat) && Number.isFinite(a.lon))
+        .map(toView);
       return {
         source: source.name,
         generated: Date.now(),
-        count: list.length,
+        count: aircraft.length,
         // Diagnostics for sources that were skipped; harmless to clients.
         upstreamErrors: errors,
-        aircraft: list.filter((a) => Number.isFinite(a.lat) && Number.isFinite(a.lon)).map(toView),
+        aircraft,
       };
     } catch (err) {
       errors.push(`${source.name}: ${err.message}`);

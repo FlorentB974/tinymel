@@ -2,7 +2,14 @@
    The front end is deliberately dependency-light: Leaflet + plain JS. */
 
 import { aircraftArtwork, renderAircraft } from './aircraft-art.js';
-import { makeAirportScene, miniatureAircraftCamera, miniatureHeading, miniatureProjection, pixelsPerMetre } from './airport-scene.js';
+import {
+  makeAirportScene,
+  melbourneLighting,
+  miniatureAircraftCamera,
+  miniatureHeading,
+  miniatureProjection,
+  pixelsPerMetre,
+} from './airport-scene.js';
 import {
   YMML,
   distanceNm,
@@ -62,6 +69,8 @@ const state = {
   weatherTimer: null,
 };
 let showAircraftDetail = false;
+let lightingMode = 'auto';
+const resolvedLighting = () => (lightingMode === 'auto' ? melbourneLighting() : lightingMode);
 
 /* ------------------------------------------------------------------ map */
 
@@ -169,6 +178,7 @@ function updateZoomControls() {
   $('zoom-in').disabled = zoom >= map.getMaxZoom();
   $('zoom-out').disabled = zoom <= map.getMinZoom();
   $('map').style.setProperty('--metre-size', `${pixelsPerMetre(zoom)}px`);
+  for (const plane of state.planes.values()) updateAltitudeVisuals(plane);
 }
 
 $('zoom-in').addEventListener('click', () => cameraZoom.change(0.65));
@@ -208,10 +218,28 @@ const airportLayer = L.layerGroup([], {
 });
 const sceneLabels = L.layerGroup();
 
+function applyLighting() {
+  const theme = resolvedLighting();
+  $('map').dataset.lighting = basemapKey === 'illustrated' ? theme : 'day';
+  $('lighting-control').hidden = basemapKey !== 'illustrated';
+  scenery?.setTheme(theme);
+  for (const plane of state.planes.values()) drawPlane(plane);
+}
+
+function syncAutoLightingLabel() {
+  const current = melbourneLighting();
+  const autoOption = $('lighting').querySelector('option[value="auto"]');
+  const label = `Auto (${current[0].toUpperCase()}${current.slice(1)})`;
+  if (autoOption && autoOption.textContent !== label) autoOption.textContent = label;
+  if (lightingMode === 'auto') applyLighting();
+}
+
 function setBasemap(key) {
   cameraZoom.stop();
   basemapKey = key;
   $('map').dataset.basemap = key;
+  $('map').dataset.lighting = key === 'illustrated' ? resolvedLighting() : 'day';
+  $('lighting-control').hidden = key !== 'illustrated';
   basemap?.remove();
   labelLayer?.remove();
   scenery?.remove();
@@ -223,12 +251,23 @@ function setBasemap(key) {
     const center = map.getCenter();
     map.options.crs = projection;
     map.setView(center, map.getZoom(), { reset: true });
-    for (const plane of state.planes.values()) drawPlane(plane);
+    for (const plane of state.planes.values()) {
+      updateAltitudeVisuals(plane);
+      drawPlane(plane);
+    }
+  } else {
+    for (const plane of state.planes.values()) {
+      updateAltitudeVisuals(plane);
+      drawPlane(plane);
+    }
   }
   const north = key === 'illustrated' ? miniatureHeading(0) : 0;
   document.querySelector('.compass').style.setProperty('--north-angle', `${north}deg`);
   updateWindIndicator();
   syncSelectedTrail();
+  rangeRing.setStyle({
+    color: key === 'illustrated' ? 'rgba(52, 76, 56, 0.22)' : 'rgba(86, 211, 200, 0.18)',
+  });
 
   if (key === 'illustrated') {
     if (scenery) {
@@ -252,9 +291,9 @@ function setBasemap(key) {
 }
 
 /* The range ring is the area we actually query, so the edge is honest. */
-L.circle(CFG.center, {
+const rangeRing = L.circle(CFG.center, {
   radius: CFG.radiusNm * 1852,
-  color: 'rgba(86, 211, 200, 0.15)',
+  color: 'rgba(52, 76, 56, 0.22)',
   weight: 1,
   dashArray: '3 9',
   fill: false,
@@ -269,7 +308,10 @@ async function loadAirport() {
       drawAirport(geometry);
       return geometry;
     }), scenePromise]);
-    scenery = makeAirportScene(L, airport, scene, miniatureCrs);
+    scenery = makeAirportScene(L, airport, scene, miniatureCrs, {
+      initialTheme: resolvedLighting(),
+      loadDetail: () => fetch('scene-detail.json').then(readJson),
+    });
     standLines = scene.stands;
     for (const plane of state.planes.values()) {
       if (plane.heading !== null) continue;
@@ -423,22 +465,50 @@ const wrap360 = (angle) => ((angle % 360) + 360) % 360;
 const headingDelta = (from, to) => wrap360(to - from + 180) - 180;
 const reportedHeading = (d) => d.heading ?? d.track ?? null;
 
+function updateAltitudeVisuals(p) {
+  const d = p.data;
+  if (basemapKey === 'illustrated' && !isGround(d) && (d.alt ?? 0) > 0) {
+    const liftFactor = Math.min(1, Math.log1p(d.alt / 450) / Math.log1p(25000 / 450));
+    const maxLift = Math.max(14, Math.min(44, 18 + (map.getZoom() - 12) * 4));
+    const liftPx = liftFactor * maxLift;
+    const liftScale = 1 + liftFactor * 0.08;
+    const shadowScale = Math.max(0.58, 1 - liftFactor * 0.34);
+    const shadowOpacity = Math.max(0.28, 0.72 - liftFactor * 0.36);
+    p.el.style.setProperty('--lift', `${liftPx.toFixed(1)}px`);
+    p.el.style.setProperty('--lift-scale', liftScale.toFixed(3));
+    p.el.style.setProperty('--shadow-x', `${(liftPx * 0.42).toFixed(1)}px`);
+    p.el.style.setProperty('--shadow-y', `${(liftPx * 0.24).toFixed(1)}px`);
+    p.el.style.setProperty('--shadow-scale', shadowScale.toFixed(3));
+    p.el.style.setProperty('--shadow-opacity', shadowOpacity.toFixed(2));
+    p.el.classList.add('is-airborne');
+  } else {
+    p.el.style.setProperty('--lift', '0px');
+    p.el.style.setProperty('--lift-scale', '1');
+    p.el.classList.remove('is-airborne');
+  }
+}
+
 function drawPlane(p) {
   if (!p.art) return;
   const detail = showAircraftDetail;
   const step = detail ? 3 : 7.5;
   const heading = p.disp.heading ?? p.standHeading;
   const bearing = heading === null ? null : wrap360(Math.round(heading / step) * step);
-  const key = `${basemapKey}/${detail}/${bearing}`;
+  const theme = basemapKey === 'illustrated' ? resolvedLighting() : 'day';
+  const airborne = basemapKey === 'illustrated' && !isGround(p.data) && (p.data.alt ?? 0) > 0;
+  const gearDown = !airborne || (p.data.alt ?? 0) < 1500;
+  const climb = !airborne || p.data.vs == null ? 0 : Math.max(-8, Math.min(8, Math.round(p.data.vs / 250) * 1.5));
+  const landingLight = theme !== 'day' && (isGround(p.data) ? (p.data.gs ?? 0) > 2 : (p.data.alt ?? 9999) < 5000);
+  const key = `${basemapKey}/${theme}/${detail}/${bearing}/${airborne}/${gearDown}/${climb}/${landingLight}`;
   if (p.viewKey === key) return;
   p.viewKey = key;
   if (bearing === null) {
     // The head-on view shows the aircraft without implying a map bearing.
-    renderAircraft(p.canvas, p.art, { heading: 180, pitch: 0, detail });
+    renderAircraft(p.canvas, p.art, { heading: 180, pitch: 0, detail, theme, airborne, gearDown, climb, landingLight });
     return;
   }
   const camera = basemapKey === 'illustrated' ? miniatureAircraftCamera(bearing) : { heading: bearing, pitch: 1 };
-  renderAircraft(p.canvas, p.art, { ...camera, detail });
+  renderAircraft(p.canvas, p.art, { ...camera, detail, theme, airborne, gearDown, climb, landingLight });
 }
 
 function offsetMetres(a, b) {
@@ -562,7 +632,7 @@ function createPlane(d) {
   const marker = L.marker([d.lat, d.lon], {
     icon: L.divIcon({
       className: 'ac-wrap',
-      html: '<div class="ac"><canvas width="96" height="96" aria-hidden="true"></canvas><span class="tag"></span></div>',
+      html: '<div class="ac"><span class="ac-shadow" aria-hidden="true"></span><span class="ac-tether" aria-hidden="true"></span><div class="ac-body"><canvas width="96" height="96" aria-hidden="true"></canvas><span class="tag"></span></div></div>',
       iconSize: [34, 34],
       iconAnchor: [17, 17],
       popupAnchor: [0, -16],
@@ -626,6 +696,7 @@ function paint(p) {
     p.el.style.setProperty('--aircraft-metres', art.metres);
     p.el.classList.toggle('is-vehicle', art.family === 'vehicle');
   }
+  updateAltitudeVisuals(p);
   drawPlane(p);
 
   if (p.band !== b) {
@@ -696,10 +767,12 @@ function upsert(d) {
       start: now,
       dur: CFG.refreshMs,
     };
+    startAnimation();
   } else {
     p.anim = null;
     p.disp = { lat: d.lat, lon: d.lon, heading: p.heading };
     p.marker.setLatLng([d.lat, d.lon]);
+    updateAltitudeVisuals(p);
     drawPlane(p);
     if (state.following === d.hex) map.panTo([d.lat, d.lon], { animate: false });
   }
@@ -726,7 +799,17 @@ function sweep(seen) {
 
 /* ---------------------------------------------------------- animation */
 
+let rafId = 0;
+
+function startAnimation() {
+  if (!rafId && !state.paused) rafId = requestAnimationFrame(frame);
+}
+
 function frame(ts) {
+  rafId = 0;
+  let active = false;
+  const visibleBounds = map.getBounds().pad(0.25);
+
   for (const p of state.planes.values()) {
     const a = p.anim;
     if (!a) continue;
@@ -741,11 +824,14 @@ function frame(ts) {
       heading,
     };
     p.marker.setLatLng([p.disp.lat, p.disp.lon]);
+    updateAltitudeVisuals(p);
     if (state.following === p.data.hex) map.panTo([p.disp.lat, p.disp.lon], { animate: false });
-    drawPlane(p);
+    if (visibleBounds.contains([p.disp.lat, p.disp.lon])) drawPlane(p);
     if (k === 1) p.anim = null;
+    else active = true;
   }
-  requestAnimationFrame(frame);
+
+  if (active && !state.paused) startAnimation();
 }
 
 /* -------------------------------------------------------------- panel */
@@ -1077,6 +1163,11 @@ $('basemap').addEventListener('change', (ev) => {
   setBasemap(ev.currentTarget.value);
 });
 
+$('lighting').addEventListener('change', (ev) => {
+  lightingMode = ev.currentTarget.value;
+  applyLighting();
+});
+
 function setListOpen(show) {
   $('panel').hidden = !show;
   $('toggle-list').setAttribute('aria-expanded', String(show));
@@ -1137,9 +1228,19 @@ document.addEventListener('visibilitychange', () => {
   state.paused = document.hidden;
   if (state.paused) {
     clearTimeout(state.timer);
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
   } else {
     poll();
     pollWeather();
+    for (const p of state.planes.values()) {
+      if (p.anim) {
+        startAnimation();
+        break;
+      }
+    }
   }
 });
 
@@ -1147,21 +1248,30 @@ document.addEventListener('visibilitychange', () => {
 
 loadAirport();
 tickClock();
+syncAutoLightingLabel();
 setInterval(tickClock, 1000);
+setInterval(syncAutoLightingLabel, 60000);
 setInterval(() => {
   if (state.lastOk && Date.now() - state.lastOk > CFG.refreshMs * 4) setStatus('stale');
 }, 2000);
+
+map.on('moveend', () => {
+  const visibleBounds = map.getBounds().pad(0.25);
+  for (const p of state.planes.values()) {
+    if (visibleBounds.contains([p.disp.lat, p.disp.lon])) drawPlane(p);
+  }
+});
 
 map.on('zoomend', () => {
   showAircraftDetail = map.getZoom() >= 16.6;
   for (const p of state.planes.values()) {
     updateLabelVisibility(p);
-    drawPlane(p);
+    updateAltitudeVisuals(p);
+  drawPlane(p);
   }
   updateSceneLabels();
 });
 
-requestAnimationFrame(frame);
 centreAirport();
 updateZoomControls();
 setBasemap($('basemap').value);
