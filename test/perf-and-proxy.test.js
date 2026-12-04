@@ -180,10 +180,89 @@ test('scene-detail.json is lazy-loaded only when zooming into detail view', { ti
   await page.waitForTimeout(200);
   assert.equal(detailRequests, 0, 'scene-detail.json should not load at initial overview zoom');
 
+  const detailResponse = page.waitForResponse('**/scene-detail.json');
   const zoomIn = page.locator('#zoom-in');
   for (let i = 0; i < 8 && (await zoomIn.isEnabled()); i++) await zoomIn.click();
-  await page.waitForFunction(() => true);
+  await detailResponse;
   await page.waitForTimeout(300);
   assert.equal(detailRequests, 1, 'scene-detail.json should load once when zooming into detail view');
+  assert.deepEqual(errors, []);
+});
+
+test('a failed scene-detail.json fetch retries instead of losing markings for the session', { timeout: 45000 }, async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.TINYMEL_TEST_CHROMIUM });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(5000);
+
+  const errors = [];
+  let detailRequests = 0;
+  let failDetail = true;
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.on('console', (msg) => {
+    // The deliberate 503 below is reported by the browser as a resource error.
+    if (msg.type() === 'error' && !/Failed to load resource.*503/.test(msg.text())) errors.push(msg.text());
+  });
+
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin === 'https://unpkg.com' && url.pathname.startsWith('/leaflet@1.9.4/dist/')) {
+      const file = new URL(url.pathname.split('/').at(-1), leafletFiles);
+      return route.fulfill({ path: fileURLToPath(file), headers: { 'Access-Control-Allow-Origin': '*' } });
+    }
+    if (url.origin !== site) return route.abort();
+    if (url.pathname === '/api/meta') return route.fulfill({ json: { icao: 'YMML' } });
+    if (url.pathname === '/api/aircraft') return route.fulfill({ json: { source: 'fixture', aircraft: [] } });
+    if (url.pathname === '/scene-detail.json') {
+      detailRequests += 1;
+      if (failDetail) return route.fulfill({ status: 503, body: 'upstream down' });
+    }
+    const file = new URL(url.pathname === '/' ? 'index.html' : url.pathname.slice(1), publicFiles);
+    return route.fulfill({ path: fileURLToPath(file) });
+  });
+
+  const waitForRequests = async (n) => {
+    for (let i = 0; i < 80; i++) {
+      if (detailRequests >= n) return;
+      await page.waitForTimeout(100);
+    }
+    throw new Error(`expected ${n} scene-detail.json requests, saw ${detailRequests}`);
+  };
+  // The scenery canvas sits under the aircraft markers, so its pixels change only
+  // when the airport itself is repainted — a stable way to spot the detail layer.
+  const sceneryHash = () => page.evaluate(() => {
+    const canvas = document.querySelector('.scene-canvas:not(.scene-overview)');
+    if (!canvas) return null;
+    const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+    let hash = 0;
+    for (let i = 0; i < data.length; i += 37) hash = (hash * 31 + data[i]) | 0;
+    return hash;
+  });
+
+  await page.goto(site, { waitUntil: 'domcontentloaded' });
+  await page.locator('.scene-overview').first().waitFor({ state: 'attached' });
+  await page.waitForTimeout(200);
+
+  // Three clicks lands around z16.5: past the detail threshold and over the aprons,
+  // so the parking markings are actually inside the painted window.
+  const zoomIn = page.locator('#zoom-in');
+  for (let i = 0; i < 3; i++) await zoomIn.click();
+  await waitForRequests(1);
+  await page.waitForTimeout(600);
+  const failedAttempts = detailRequests;
+  const withoutDetail = await sceneryHash();
+  assert.ok(withoutDetail !== null, 'scenery canvas should exist');
+
+  // Recover the upstream, then interact: the next repaint should ask again and draw markings.
+  failDetail = false;
+  const zoomOut = page.locator('#zoom-out');
+  await zoomOut.click();
+  await page.waitForTimeout(400);
+  await zoomIn.click();
+  await waitForRequests(failedAttempts + 1);
+  await page.waitForTimeout(800);
+
+  assert.ok(detailRequests > failedAttempts, `expected a retry after the failed fetch, saw ${detailRequests} request(s)`);
+  assert.notEqual(await sceneryHash(), withoutDetail, 'parking markings should appear after the retry');
   assert.deepEqual(errors, []);
 });
