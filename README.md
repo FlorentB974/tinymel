@@ -12,6 +12,10 @@ operator's representative fleet livery when the feed identifies a supported
 airline. Special liveries depend on the individual aircraft. The mouse wheel
 and trackpad zoom continuously around the pointer.
 
+The header carries the current YMML METAR — flight category, temperature,
+surface wind, QNH and the runway the wind favours — and a wind arrow sits over
+the map. Aircraft popups add origin and destination when the callsign resolves.
+
 ![TinyMel showing live traffic over the 3D miniature of Melbourne Airport](docs/screenshot.jpg)
 
 ## Run it
@@ -33,6 +37,14 @@ npx playwright install chromium
 npm test
 ```
 
+13 tests across four files. Unit tests cover the `aviation.js` helpers, the
+Worker payload and the baking/painting helpers (`melbourneLighting`,
+`airlinePaint`, `aircraftArtwork`); Playwright tests drive the real page with
+stubbed feeds for aircraft pose and stand direction, the scene/detail split, the
+detail-fetch retry, follow mode, trail, filters, squawks, keyboard shortcuts and
+390px layout. CI runs the same suite on every pull request and every push to
+`main`.
+
 ## Controls
 
 | Control | What it does |
@@ -40,13 +52,23 @@ npm test
 | **Ground** | Show/hide aircraft on the ground (the apron gets busy) |
 | **Labels** | Callsign + altitude labels next to each aircraft |
 | **Map view** | Switch between the 3D miniature, Esri satellite imagery and the Esri dark map |
-| **Traffic** | Slide-out list, sorted ground-first then by altitude; click to jump |
+| **Light** | `Auto` follows Melbourne's solar elevation; `Day`, `Dusk` and `Night` pin the miniature's lighting |
+| **Traffic** | Slide-out list with search, phase filters (Air, Arr, Dep, Ground) and four sort modes; click a row to jump to it |
+| **Follow** | In an aircraft popup — keeps that aircraft centred while the map tracks it. Drag the map or press Stop to release it |
 | **Centre on airport** | Return to the view of both runways |
+| **Esc** | Close the traffic panel, or stop following if something is being followed |
+| **g** / **l** / **c** | Toggle Ground · toggle Labels · centre on the airport |
+| **/** | Focus the traffic search box; **`t`** toggles the panel |
 
 Colour is an altitude band: amber = on the ground, green = below 5,000 ft,
 blue = below 15,000 ft, purple = above. Click any aircraft for type, registration,
 altitude, ground speed, track, vertical rate, squawk and operator; the popup links
-out to the aircraft's history.
+out to the aircraft's history. Aircraft squawking 7500, 7600 or 7700 are marked
+in red in both the list and the popup.
+
+Selecting or following an aircraft draws a dashed breadcrumb trail behind it, up
+to 40 points. Only the selected aircraft gets a trail — there is no all-traffic
+overlay.
 
 The same feed on the two alternative map views — Esri satellite imagery and the
 Esri dark canvas:
@@ -55,19 +77,33 @@ Esri dark canvas:
 
 ![dark basemap](docs/screenshot-dark.jpg)
 
+The traffic panel with dusk lighting on the miniature:
+
+![traffic panel and dusk lighting](docs/screenshot-panel.jpg)
+
 ## How it works
 
 ```
-browser ──5 s poll──▶ server.js ──2 s cache──▶ adsb.fi  (fallback: adsb.lol)
-   ▲                     │
+browser ──5 s poll──▶ server.js ──2 s cache───▶ adsb.fi  (fallback: adsb.lol)
+   ▲                     ├──5 min cache───▶ aviationweather.gov (METAR)
+   │                     └──30 min cache──▶ api.adsbdb.com (callsign → route)
    └── JSON, trimmed ────┘
-         public/airport.json + public/scene.json (OSM geometry, baked once)
+         public/airport.json + public/scene.json   (OSM geometry, baked once)
+         public/scene-detail.json                  (parking markings, on first close zoom)
 ```
 
 **Why not just fetch the feed from the browser?** Because the public ADS-B APIs
-don't send CORS headers, so a static page cannot read them. `server.js` is a ~180
-line, zero-dependency proxy that also normalises the payload down to the dozen
-fields the UI needs (~1 KB per aircraft instead of ~2 KB of raw ADS-B).
+don't send CORS headers, so a static page cannot read them. `server.js` is a
+~430-line, zero-dependency proxy that also normalises the payload down to the
+dozen fields the UI needs (~300 B per aircraft instead of ~2 KB of raw ADS-B).
+
+The scenery is split in two so the first view stays small: `scene.json` carries
+everything the default overview draws, while `scene-detail.json` holds the apron
+parking markings and is fetched only once, when the map first zooms past the
+detail threshold (~z16.1). Static responses are gzipped and carry weak ETags, so
+a repeat load revalidates to a `304` instead of re-sending 1.6 MB of JSON. A
+failed detail fetch is retried while the close view is open, so one bad request
+doesn't cost the session its markings.
 
 `public/app.js` keeps a marker per ICAO hex and tweens position and heading over
 each poll interval, so aircraft glide instead of teleporting. Aircraft that drop
@@ -174,6 +210,8 @@ edge cache. It works, but read the quota before relying on it:
 | --- | --- | --- |
 | adsb.fi | ❌ Cloudflare WAF challenge (`cdn-loop`) | 1 req/s, no daily cap |
 | adsb.lol | ✅ | **500 req/day per IP** (1,000 with a free key) |
+| aviationweather.gov (METAR) | ✅ | no key; cached 5 min |
+| adsbdb.com (routes) | ✅ | no key; cached 30 min, 300 callsigns |
 
 One tab polling every 5 s is ~17,000 requests/day, so the Worker deployment is a
 demo, not a public site — it degrades to `429` and an empty map under sustained
@@ -189,8 +227,14 @@ feed (5-minute floor — no longer live).
 
 - Position updates are ~5 s apart on the upstream side; the map is a smoothed
   view of that, not a radar feed.
-- No aircraft "details" enrichment beyond what the feed carries (no route or
-  schedule data).
+- Route data comes from adsbdb and is only as good as its callsign coverage: many
+  GA, cargo and military flights resolve to nothing, and the popup omits the
+  route rather than guessing one.
+- The runway in the header is **inferred from surface wind**, not read from ATIS.
+  Treat it as a hint — the operating runway can differ for noise sharing, works or
+  controller preference, and in calm wind the default (`16`) is a guess.
+- No schedule or timetable data: the ETA is great-circle distance over reported
+  ground speed, for airborne aircraft closing within 25 nm.
 - The miniature covers the airport and its immediate surroundings. The other
   basemaps cover the full flight feed area.
 - The miniature uses a fixed oblique projection with illustrated building
