@@ -10,6 +10,16 @@ import {
   miniatureProjection,
   pixelsPerMetre,
 } from './airport-scene.js';
+import {
+  YMML,
+  distanceNm,
+  emergencySquawk,
+  estimateEtaMin,
+  flightPhase,
+  formatMetarSummary,
+  isFlightCallsign,
+  verticalTrend,
+} from './aviation.js';
 
 const CFG = {
   center: [-37.6733, 144.8433],
@@ -41,14 +51,22 @@ const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').mat
 
 const state = {
   apiBases: META_BASES,
+  features: { weather: false, route: false },
   planes: new Map(),
   selected: null,
+  following: null,
   showGround: true,
   showLabels: true,
+  search: '',
+  phaseFilter: 'all',
+  sortBy: 'default',
+  weather: null,
+  routeCache: new Map(),
   lastOk: 0,
   error: '',
   paused: false,
   timer: null,
+  weatherTimer: null,
 };
 let showAircraftDetail = false;
 let lightingMode = 'auto';
@@ -142,6 +160,7 @@ function makeCameraZoom() {
 const cameraZoom = makeCameraZoom();
 
 function centreAirport() {
+  stopFollow();
   cameraZoom.stop();
   const referenceZoom = 15.5;
   const bounds = L.latLngBounds(CFG.airportBounds);
@@ -244,6 +263,8 @@ function setBasemap(key) {
   }
   const north = key === 'illustrated' ? miniatureHeading(0) : 0;
   document.querySelector('.compass').style.setProperty('--north-angle', `${north}deg`);
+  updateWindIndicator();
+  syncSelectedTrail();
   rangeRing.setStyle({
     color: key === 'illustrated' ? 'rgba(52, 76, 56, 0.22)' : 'rgba(86, 211, 200, 0.18)',
   });
@@ -397,21 +418,47 @@ const fmtGs = (d) => (d.gs == null ? '—' : `${Math.round(d.gs)} kt`);
 const fmtVs = (d) => (d.vs == null ? '—' : `${d.vs > 0 ? '+' : ''}${Math.round(d.vs / 50) * 50} fpm`);
 const callSign = (d) => d.flight || d.reg || d.hex.toUpperCase();
 
+function trendSymbol(vs) {
+  const trend = verticalTrend(vs);
+  if (trend === 'climb') return '<span class="trend-up" aria-label="Climbing">▲</span>';
+  if (trend === 'descent') return '<span class="trend-down" aria-label="Descending">▼</span>';
+  return '';
+}
+
 function popupHtml(d) {
+  const dist = distanceNm(d, YMML);
+  const eta = estimateEtaMin(d, YMML);
+  const em = emergencySquawk(d.squawk);
+  const vsArrow = verticalTrend(d.vs) === 'climb' ? ' ▲' : verticalTrend(d.vs) === 'descent' ? ' ▼' : '';
+  const routeEntry = d.flight ? state.routeCache.get(d.flight.trim().toUpperCase()) : null;
+  let routeBlock = '';
+  if (routeEntry?.status === 'ok' && routeEntry.data?.origin && routeEntry.data?.destination) {
+    const o = routeEntry.data.origin;
+    const dest = routeEntry.data.destination;
+    const cities = [o.city, dest.city].filter(Boolean).join(' to ');
+    routeBlock = `<div class="pop-route">${esc(o.iata || o.icao)} → ${esc(dest.iata || dest.icao)}${cities ? `<small>${esc(cities)}</small>` : ''}</div>`;
+  }
+  const squawkText = em ? `${d.squawk} · ${em.label}` : d.squawk || '—';
   const rows = [
     ['Type', [d.type, d.desc].filter(Boolean).join(' · ') || '—'],
     ['Reg', d.reg || '—'],
     ['Altitude', fmtAlt(d)],
     ['Ground speed', fmtGs(d)],
     ['Track', d.track == null ? '—' : `${Math.round(d.track)}°`],
-    ['Vertical rate', fmtVs(d)],
-    ['Squawk', d.squawk || '—'],
+    ['Vertical rate', `${fmtVs(d)}${vsArrow}`],
+    ['Distance', dist == null ? '—' : `${dist.toFixed(1)} nm${eta ? ` (~${eta} min)` : ''}`],
+    ['Squawk', squawkText],
     ['Operator', d.operator || '—'],
   ];
+  const following = state.following === d.hex;
 
   return `<div class="pop-title"><b>${esc(callSign(d))}</b><span>${esc(d.hex.toUpperCase())}</span></div>
-    <dl class="pop-grid">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
-    <a class="pop-link" href="https://globe.adsb.fi/?icao=${encodeURIComponent(d.hex)}" target="_blank" rel="noopener">history ↗</a>`;
+    ${routeBlock}
+    <dl class="pop-grid">${rows.map(([k, v]) => `<dt>${k}</dt><dd${k === 'Squawk' && em ? ' class="is-emergency"' : ''}>${esc(v)}</dd>`).join('')}</dl>
+    <div class="pop-actions">
+      <button type="button" class="pop-btn" data-action="follow" data-hex="${esc(d.hex)}" aria-pressed="${following}">${following ? 'Following' : 'Follow'}</button>
+      <a class="pop-link" href="https://globe.adsb.fi/?icao=${encodeURIComponent(d.hex)}" target="_blank" rel="noopener">history ↗</a>
+    </div>`;
 }
 
 const wrap360 = (angle) => ((angle % 360) + 360) % 360;
@@ -510,6 +557,74 @@ function parkingHeading(d) {
   return heading;
 }
 
+/* ------------------------------------------------------- trail & follow */
+
+const selectedTrail = L.polyline([], {
+  color: '#225b45',
+  weight: 2.5,
+  opacity: 0.78,
+  dashArray: '5 6',
+  interactive: false,
+});
+
+function syncSelectedTrail() {
+  const targetHex = state.following ?? state.selected;
+  const p = targetHex ? state.planes.get(targetHex) : null;
+  if (!p || p.trail.length < 2 || (!state.showGround && isGround(p.data))) {
+    selectedTrail.remove();
+    return;
+  }
+  selectedTrail.setStyle({ color: basemapKey === 'illustrated' ? '#225b45' : '#f4cb66' });
+  selectedTrail.setLatLngs(p.trail);
+  if (!map.hasLayer(selectedTrail)) selectedTrail.addTo(map);
+}
+
+function updateFollowUI() {
+  const p = state.following ? state.planes.get(state.following) : null;
+  const pill = $('follow-pill');
+  if (!p) {
+    pill.hidden = true;
+    return;
+  }
+  $('follow-label').textContent = `Following ${callSign(p.data)}`;
+  pill.hidden = false;
+}
+
+function refreshOpenPopup(p) {
+  if (p?.marker?.isPopupOpen()) p.marker.setPopupContent(popupHtml(p.data));
+}
+
+function startFollow(hex) {
+  const p = state.planes.get(hex);
+  if (!p) return;
+  const prev = state.following ? state.planes.get(state.following) : null;
+  state.following = hex;
+  updateFollowUI();
+  refreshOpenPopup(prev);
+  refreshOpenPopup(p);
+  map.panTo(p.marker.getLatLng(), { animate: false });
+  syncSelectedTrail();
+}
+
+function stopFollow() {
+  if (!state.following) return;
+  const prev = state.planes.get(state.following);
+  state.following = null;
+  updateFollowUI();
+  refreshOpenPopup(prev);
+  syncSelectedTrail();
+}
+
+map.on('dragstart', stopFollow);
+$('stop-follow').addEventListener('click', stopFollow);
+map.getContainer().addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button[data-action="follow"]');
+  if (!btn) return;
+  const { hex } = btn.dataset;
+  if (state.following === hex) stopFollow();
+  else startFollow(hex);
+});
+
 /* -------------------------------------------------------------- planes */
 
 function createPlane(d) {
@@ -540,6 +655,7 @@ function createPlane(d) {
     heading,
     standHeading: heading === null ? parkingHeading(d) : null,
     disp: { lat: d.lat, lon: d.lon, heading },
+    trail: [[d.lat, d.lon]],
     anim: null,
     missed: 0,
     band: null,
@@ -549,12 +665,15 @@ function createPlane(d) {
     state.selected = d.hex;
     el.classList.add('is-selected');
     marker.setPopupContent(popupHtml(p.data));
+    lookupRoute(p.data.flight);
+    syncSelectedTrail();
     renderList();
   });
 
   marker.on('popupclose', () => {
     if (state.selected === d.hex) state.selected = null;
     el.classList.remove('is-selected');
+    syncSelectedTrail();
     renderList();
   });
 
@@ -586,6 +705,8 @@ function paint(p) {
     p.band = b;
   }
 
+  p.el.classList.toggle('is-emergency', Boolean(emergencySquawk(d.squawk)));
+
   const name = d.flight || d.reg;
   // Flight levels only above the transition layer; below that, plain feet.
   const alt = isGround(d) || d.alt == null
@@ -593,7 +714,8 @@ function paint(p) {
     : d.alt >= 10000
       ? `FL${String(Math.round(d.alt / 100)).padStart(3, '0')}`
       : `${Math.round(d.alt / 100) * 100}`;
-  const tag = name ? `${esc(name)}${alt ? `<span class="a">${alt}</span>` : ''}` : '';
+  const arrow = isGround(d) ? '' : trendSymbol(d.vs);
+  const tag = name ? `${esc(name)}${alt ? `<span class="a">${alt}${arrow}</span>` : ''}` : '';
   if (p.tag.innerHTML !== tag) p.tag.innerHTML = tag;
   const hidden = !state.showGround && isGround(d);
   updateLabelVisibility(p);
@@ -624,6 +746,12 @@ function upsert(d) {
   const fromHeading = p.disp.heading;
   const animate = !prefersReduced && jump < 15000;
 
+  const lastTrail = p.trail.at(-1);
+  if (!lastTrail || metresBetween({ lat: lastTrail[0], lon: lastTrail[1] }, d) >= 40) {
+    p.trail.push([d.lat, d.lon]);
+    if (p.trail.length > 40) p.trail.shift();
+  }
+
   p.data = d;
   p.missed = 0;
   p.el.classList.remove('is-missing');
@@ -645,9 +773,12 @@ function upsert(d) {
     p.disp = { lat: d.lat, lon: d.lon, heading: p.heading };
     p.marker.setLatLng([d.lat, d.lon]);
     updateAltitudeVisuals(p);
-  drawPlane(p);
+    drawPlane(p);
+    if (state.following === d.hex) map.panTo([d.lat, d.lon], { animate: false });
   }
 
+  if (state.following === d.hex) updateFollowUI();
+  if (state.following === d.hex || state.selected === d.hex) syncSelectedTrail();
   paint(p);
 }
 
@@ -661,6 +792,8 @@ function sweep(seen) {
     map.removeLayer(p.marker);
     state.planes.delete(hex);
     if (state.selected === hex) state.selected = null;
+    if (state.following === hex) stopFollow();
+    else syncSelectedTrail();
   }
 }
 
@@ -692,6 +825,7 @@ function frame(ts) {
     };
     p.marker.setLatLng([p.disp.lat, p.disp.lon]);
     updateAltitudeVisuals(p);
+    if (state.following === p.data.hex) map.panTo([p.disp.lat, p.disp.lon], { animate: false });
     if (visibleBounds.contains([p.disp.lat, p.disp.lon])) drawPlane(p);
     if (k === 1) p.anim = null;
     else active = true;
@@ -702,15 +836,38 @@ function frame(ts) {
 
 /* -------------------------------------------------------------- panel */
 
+function matchesSearch(d, q) {
+  if (!q) return true;
+  return [d.flight, d.reg, d.type, d.desc, d.operator, d.hex, d.squawk]
+    .some((value) => String(value ?? '').toLowerCase().includes(q));
+}
+
+function matchesPhase(d, phase) {
+  if (phase === 'all') return true;
+  if (phase === 'air') return !isGround(d);
+  return flightPhase(d) === phase;
+}
+
 function sortedPlanes() {
-  return [...state.planes.values()]
-    .filter((p) => state.showGround || !isGround(p.data))
-    .sort(
-      (a, b) =>
-        Number(isGround(b.data)) - Number(isGround(a.data)) ||
-        (a.data.alt ?? 0) - (b.data.alt ?? 0) ||
-        callSign(a.data).localeCompare(callSign(b.data)),
-    );
+  const q = state.search.trim().toLowerCase();
+  const list = [...state.planes.values()]
+    .filter((p) => (state.showGround || !isGround(p.data)) && matchesPhase(p.data, state.phaseFilter) && matchesSearch(p.data, q));
+
+  if (state.sortBy === 'distance') {
+    return list.sort((a, b) => (distanceNm(a.data, YMML) ?? 999) - (distanceNm(b.data, YMML) ?? 999) || callSign(a.data).localeCompare(callSign(b.data)));
+  }
+  if (state.sortBy === 'altitude') {
+    return list.sort((a, b) => (b.data.alt ?? -1) - (a.data.alt ?? -1) || callSign(a.data).localeCompare(callSign(b.data)));
+  }
+  if (state.sortBy === 'speed') {
+    return list.sort((a, b) => (b.data.gs ?? -1) - (a.data.gs ?? -1) || callSign(a.data).localeCompare(callSign(b.data)));
+  }
+  return list.sort(
+    (a, b) =>
+      Number(isGround(b.data)) - Number(isGround(a.data)) ||
+      (a.data.alt ?? 0) - (b.data.alt ?? 0) ||
+      callSign(a.data).localeCompare(callSign(b.data)),
+  );
 }
 
 function renderList() {
@@ -722,25 +879,37 @@ function renderList() {
   const focused = list.contains(document.activeElement) ? document.activeElement.dataset.hex : null;
   const scroll = list.scrollTop;
   if (!planes.length) {
-    const message = state.error ? 'Flight feed unavailable.' : state.lastOk ? 'No aircraft to show.' : 'Waiting for aircraft…';
+    const message = state.error
+      ? 'Flight feed unavailable.'
+      : state.search || state.phaseFilter !== 'all'
+        ? 'No matching aircraft.'
+        : state.lastOk
+          ? 'No aircraft to show.'
+          : 'Waiting for aircraft…';
     list.innerHTML = `<li class="empty">${message}</li>`;
     if (focused) $('toggle-list').focus();
     return;
   }
-  list.innerHTML = planes
-    .slice(0, 60)
-    .map(
-      ({ data: d, band: b }) => `
+  const visiblePlanes = planes.slice(0, 120);
+  const more = planes.length > visiblePlanes.length
+    ? `<li class="traffic-more">Showing ${visiblePlanes.length} of ${planes.length}</li>`
+    : '';
+  list.innerHTML = visiblePlanes
+    .map(({ data: d, band: b }) => {
+      const dist = !isGround(d) ? distanceNm(d, YMML) : null;
+      const em = Boolean(emergencySquawk(d.squawk));
+      const meta = [d.type, d.reg, dist != null ? `${dist.toFixed(1)} nm` : ''].filter(Boolean).join(' · ') || d.hex.toUpperCase();
+      return `
       <li>
-        <button type="button" class="traffic-row ${b}" data-hex="${esc(d.hex)}" aria-current="${d.hex === state.selected}">
-          <span class="cs">${esc(callSign(d))}</span>
+        <button type="button" class="traffic-row ${b}${em ? ' is-emergency' : ''}" data-hex="${esc(d.hex)}" aria-current="${d.hex === state.selected}">
+          <span class="cs">${esc(callSign(d))} ${isGround(d) ? '' : trendSymbol(d.vs)}</span>
           <span class="num">${esc(fmtAlt(d))}</span>
-          <span class="meta">${esc([d.type, d.reg].filter(Boolean).join(' · ') || d.hex.toUpperCase())}</span>
+          <span class="meta">${esc(meta)}</span>
           <span class="num">${esc(fmtGs(d))}</span>
         </button>
-      </li>`,
-    )
-    .join('');
+      </li>`;
+    })
+    .join('') + more;
   list.scrollTop = scroll;
   if (focused) {
     const row = [...list.querySelectorAll('button')].find((button) => button.dataset.hex === focused);
@@ -780,9 +949,8 @@ function renderBanner() {
 }
 
 /** One attempt against one API host; short timeout so a cold host fails fast. */
-async function fetchTraffic(base) {
+async function fetchFromHost(base, path, timeoutMs = 6000) {
   const ctrl = new AbortController();
-  const timeoutMs = 6000;
   const deadline = performance.now() + timeoutMs;
   let timeout = setTimeout(() => {
     if (performance.now() - deadline > 50) {
@@ -794,7 +962,7 @@ async function fetchTraffic(base) {
     }
   }, timeoutMs);
   try {
-    const res = await fetch(`${base}api/aircraft?radius=${CFG.radiusNm}`, {
+    const res = await fetch(`${base}${path}`, {
       signal: ctrl.signal,
       cache: 'no-store',
     });
@@ -808,35 +976,115 @@ async function fetchTraffic(base) {
   }
 }
 
+async function fetchFromBases(path, timeoutMs = 6000) {
+  let lastErr = null;
+  for (const base of state.apiBases) {
+    try {
+      const payload = await fetchFromHost(base, path, timeoutMs);
+      return { base, payload };
+    } catch (err) {
+      const message = err.name === 'AbortError' ? 'request timed out' : err.message;
+      lastErr = new Error(`${hostLabel(base)}: ${message}`, { cause: err });
+    }
+  }
+  throw lastErr ?? new Error('no API configured');
+}
+
 /* If a tinymel server is serving this page (npm start), it can proxy for us —
    that keeps localhost and LAN dev working without touching the hosted CORS. */
 async function resolveApiBases() {
   try {
     const res = await fetch('api/meta', { cache: 'no-store' });
-    if (!res.ok) return META_BASES;
+    if (!res.ok) {
+      state.features = { weather: true, route: true };
+      return META_BASES;
+    }
     const meta = await res.json();
-    return meta?.icao ? [''] : META_BASES;
-  } catch {
+    if (meta?.icao) {
+      state.features = {
+        weather: Boolean(meta.features?.includes('weather')),
+        route: Boolean(meta.features?.includes('route')),
+      };
+      return [''];
+    }
+    state.features = { weather: true, route: true };
     return META_BASES;
+  } catch {
+    state.features = { weather: true, route: true };
+    return META_BASES;
+  }
+}
+
+function updateWindIndicator() {
+  const box = $('wind-indicator');
+  const w = state.weather;
+  if (!w || w.windKt == null) {
+    box.hidden = true;
+    return;
+  }
+  const dir = w.windDir === 'VRB' || w.windKt === 0 || typeof w.windDir !== 'number' ? 0 : w.windDir;
+  const angle = basemapKey === 'illustrated' ? miniatureHeading(dir) : dir;
+  box.style.setProperty('--wind-angle', `${angle}deg`);
+  $('wind-speed').textContent = w.windKt === 0 ? 'Calm' : `${Math.round(w.windKt)} kt`;
+  box.title = w.raw || 'YMML surface wind';
+  box.hidden = false;
+}
+
+function renderWeather() {
+  const el = $('weather');
+  const summary = formatMetarSummary(state.weather);
+  if (!summary) {
+    el.hidden = true;
+    updateWindIndicator();
+    return;
+  }
+  const catClass = summary.fltCat ? `is-${summary.fltCat.toLowerCase()}` : '';
+  const parts = [
+    summary.fltCat ? `<span class="flt-cat ${catClass}">${esc(summary.fltCat)}</span>` : '',
+    summary.temp ? `<span>${esc(summary.temp)}</span>` : '',
+    summary.wind ? `<span>${esc(summary.wind)}</span>` : '',
+    summary.qnh ? `<span>${esc(summary.qnh)}</span>` : '',
+    summary.runways ? `<span>${esc(summary.runways)}</span>` : '',
+  ].filter(Boolean);
+  el.innerHTML = parts.join('');
+  el.title = state.weather.raw || '';
+  el.hidden = false;
+  updateWindIndicator();
+}
+
+async function pollWeather() {
+  if (!state.features.weather) return;
+  try {
+    const { payload } = await fetchFromBases('api/weather', 6000);
+    state.weather = payload;
+    renderWeather();
+  } catch {
+    // Weather enrichment is optional; keep existing or hidden readout silently.
+  }
+}
+
+async function lookupRoute(flight) {
+  if (!state.features.route || !isFlightCallsign(flight)) return;
+  const cs = flight.trim().toUpperCase();
+  if (state.routeCache.has(cs)) return;
+  state.routeCache.set(cs, { status: 'loading', data: null });
+  try {
+    const { payload } = await fetchFromBases(`api/route?callsign=${encodeURIComponent(cs)}`, 5000);
+    state.routeCache.set(cs, { status: payload && !payload.unknown ? 'ok' : 'unknown', data: payload });
+    for (const p of state.planes.values()) {
+      if (p.data.flight?.trim().toUpperCase() === cs && p.marker.isPopupOpen()) {
+        p.marker.setPopupContent(popupHtml(p.data));
+      }
+    }
+  } catch {
+    state.routeCache.delete(cs);
   }
 }
 
 async function poll() {
   try {
-    let payload = null;
-    let lastErr = null;
-
-    for (const base of state.apiBases) {
-      try {
-        payload = await fetchTraffic(base);
-        $('source').title = hostLabel(base);
-        break;
-      } catch (err) {
-        const message = err.name === 'AbortError' ? 'request timed out' : err.message;
-        lastErr = new Error(`${hostLabel(base)}: ${message}`, { cause: err });
-      }
-    }
-    if (!payload) throw lastErr ?? new Error('no API configured');
+    const { base, payload } = await fetchFromBases(`api/aircraft?radius=${CFG.radiusNm}`, 6000);
+    $('source').title = hostLabel(base);
 
     const seen = new Set();
 
@@ -897,9 +1145,13 @@ function toggleChip(id, key, onChange) {
 
 toggleChip('toggle-ground', 'showGround', () => {
   for (const p of state.planes.values()) {
-    if (!state.showGround && isGround(p.data)) p.marker.closePopup();
+    if (!state.showGround && isGround(p.data)) {
+      p.marker.closePopup();
+      if (state.following === p.data.hex) stopFollow();
+    }
     paint(p);
   }
+  syncSelectedTrail();
   renderList();
 });
 
@@ -923,10 +1175,53 @@ function setListOpen(show) {
 }
 
 $('toggle-list').addEventListener('click', () => setListOpen($('panel').hidden));
-$('panel').addEventListener('keydown', (ev) => {
-  if (ev.key !== 'Escape') return;
-  setListOpen(false);
-  $('toggle-list').focus();
+
+$('traffic-search').addEventListener('input', (ev) => {
+  state.search = ev.currentTarget.value;
+  renderList();
+});
+
+document.querySelector('.panel-filters').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button[data-phase]');
+  if (!btn) return;
+  state.phaseFilter = btn.dataset.phase;
+  for (const chip of document.querySelectorAll('.panel-filters button')) {
+    chip.setAttribute('aria-pressed', String(chip === btn));
+  }
+  renderList();
+});
+
+$('traffic-sort').addEventListener('change', (ev) => {
+  state.sortBy = ev.currentTarget.value;
+  renderList();
+});
+
+document.addEventListener('keydown', (ev) => {
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const inField = ev.target instanceof Element && ev.target.closest('input, select, textarea');
+  if (ev.key === 'Escape') {
+    if (state.following) {
+      stopFollow();
+      return;
+    }
+    if (!$('panel').hidden) {
+      setListOpen(false);
+      $('toggle-list').focus();
+    }
+    return;
+  }
+  if (inField) return;
+  if (ev.key === '/') {
+    ev.preventDefault();
+    setListOpen(true);
+    $('traffic-search').focus();
+    return;
+  }
+  const key = ev.key.toLowerCase();
+  if (key === 't') setListOpen($('panel').hidden);
+  else if (key === 'g') $('toggle-ground').click();
+  else if (key === 'l') $('toggle-labels').click();
+  else if (key === 'c') centreAirport();
 });
 
 document.addEventListener('visibilitychange', () => {
@@ -939,6 +1234,7 @@ document.addEventListener('visibilitychange', () => {
     }
   } else {
     poll();
+    pollWeather();
     for (const p of state.planes.values()) {
       if (p.anim) {
         startAnimation();
@@ -983,4 +1279,6 @@ setBasemap($('basemap').value);
 (async () => {
   state.apiBases = await resolveApiBases();
   poll();
+  pollWeather();
+  state.weatherTimer = setInterval(pollWeather, 300_000);
 })();

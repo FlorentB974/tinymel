@@ -51,6 +51,7 @@
         <div>
           <h2 id="airport-name">Melbourne Airport</h2>
           <span class="location-name">Tullamarine, Victoria</span>
+          <div class="weather-strip" id="weather" hidden></div>
         </div>
       </section>
       <aside class="panel" id="panel" aria-labelledby="traffic-title" hidden>
@@ -58,12 +59,39 @@
           <h2 id="traffic-title">Traffic</h2>
           <small id="panel-sub"></small>
         </div>
+        <div class="panel-controls">
+          <input id="traffic-search" type="search" placeholder="Search callsign, reg, type…" autocomplete="off" aria-label="Search traffic" />
+          <div class="panel-filters" role="group" aria-label="Filter by flight phase">
+            <button type="button" data-phase="all" aria-pressed="true">All</button>
+            <button type="button" data-phase="air" aria-pressed="false">Air</button>
+            <button type="button" data-phase="arrival" aria-pressed="false">Arr</button>
+            <button type="button" data-phase="departure" aria-pressed="false">Dep</button>
+            <button type="button" data-phase="ground" aria-pressed="false">Gnd</button>
+          </div>
+          <div class="panel-sort">
+            <label for="traffic-sort">Sort</label>
+            <select id="traffic-sort">
+              <option value="default">Ground → Alt</option>
+              <option value="distance">Closest</option>
+              <option value="altitude">Highest</option>
+              <option value="speed">Fastest</option>
+            </select>
+          </div>
+        </div>
         <ol id="traffic-list"></ol>
       </aside>
       <div class="banner" id="banner" role="status" hidden></div>
+      <div class="follow-pill" id="follow-pill" hidden role="status">
+        <span id="follow-label"></span>
+        <button type="button" id="stop-follow" aria-label="Stop following">Stop</button>
+      </div>
       <div class="compass" aria-hidden="true">
         <span>N</span>
         <svg viewBox="0 0 24 24"><path d="m12 3 5 17-5-3-5 3z"/></svg>
+      </div>
+      <div class="wind-indicator" id="wind-indicator" hidden aria-label="Surface wind">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15m0 0-5-5m5 5 5-5"/></svg>
+        <span id="wind-speed"></span>
       </div>
       <div class="camera" role="group" aria-label="Map navigation">
         <button id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in">
