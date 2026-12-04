@@ -5,9 +5,12 @@
 
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
-import { extname, join, normalize as normalizePath, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { extname, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+import { gzip as gzipCallback } from 'node:zlib';
 
+const gzip = promisify(gzipCallback);
 const ROOT = fileURLToPath(new URL('./public/', import.meta.url));
 const PORT = Number(process.env.PORT ?? 5173);
 
@@ -44,8 +47,10 @@ const MIME = {
   '.webmanifest': 'application/manifest+json',
 };
 
+const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.svg', '.webmanifest']);
+
 /** Normalise a raw ADS-B record into the small shape the UI needs. */
-function toView(a) {
+export function toView(a) {
   const ground = a.alt_baro === 'ground' || a.alt_geom === 'ground' || a.on_ground === true;
   const alt = ground ? 0 : typeof a.alt_baro === 'number' ? a.alt_baro : null;
   const flight = typeof a.flight === 'string' ? a.flight.trim().replace(/@+$/, '') : '';
@@ -71,136 +76,223 @@ function toView(a) {
   };
 }
 
-let cache = { at: 0, payload: null, inflight: null };
+export function createServer({
+  fetchImpl = globalThis.fetch,
+  cacheMs = CACHE_MS,
+  radiusNm = RADIUS_NM,
+  allowedOrigin = ALLOWED_ORIGIN,
+  root = ROOT,
+} = {}) {
+  const cacheByRadius = new Map();
+  const gzipCache = new Map();
+  let lastGood = { at: 0, count: 0 };
 
-async function fetchUpstream(radius) {
-  const errors = [];
-  for (const source of SOURCES) {
-    const url = source.url(radius);
-    try {
-      const res = await fetch(url, {
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'tinymel/0.1 (local airport viewer)',
-        },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const body = await res.json();
-      const list = source.list(body);
-      if (!Array.isArray(list)) throw new Error('unexpected payload shape');
-      const aircraft = list
-        .filter((a) => Number.isFinite(a.lat) && Number.isFinite(a.lon))
-        .map(toView);
-      return {
-        source: source.name,
-        generated: Date.now(),
-        count: aircraft.length,
-        // Diagnostics for skipped sources; clients ignore it.
-        upstreamErrors: errors,
-        aircraft,
-      };
-    } catch (err) {
-      errors.push(`${source.name}: ${err.message}`);
-    }
-  }
-  throw new Error(`all upstreams failed — ${errors.join('; ')}`);
-}
-
-function getTraffic(radius) {
-  const now = Date.now();
-  if (cache.payload && now - cache.at < CACHE_MS) {
-    return Promise.resolve({ ...cache.payload, cached: true, ageMs: now - cache.at });
-  }
-  cache.inflight ??= fetchUpstream(radius)
-    .then((payload) => {
-      cache = { at: Date.now(), payload, inflight: null };
-      return payload;
-    })
-    .catch((err) => {
-      cache.inflight = null;
-      throw err;
-    });
-  return cache.inflight;
-}
-
-function corsHeaders() {
-  return {
-    'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
-    'Access-Control-Allow-Methods': 'GET, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
-    'Access-Control-Max-Age': '86400',
-    ...(ALLOWED_ORIGIN === '*' ? {} : { Vary: 'Origin' }),
-  };
-}
-
-function send(res, status, body, headers = {}) {
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    ...corsHeaders(),
-    ...headers,
-  });
-  res.end(typeof body === 'string' ? body : JSON.stringify(body));
-}
-
-async function serveStatic(req, res, pathname) {
-  const rel = normalizePath(decodeURIComponent(pathname === '/' ? '/index.html' : pathname));
-  const full = join(ROOT, rel);
-  if (!full.startsWith(ROOT.replace(new RegExp(`${sep}$`), '') + sep)) {
-    return send(res, 403, { error: 'forbidden' });
-  }
-  try {
-    const info = await stat(full);
-    if (!info.isFile()) throw new Error('not a file');
-    const body = await readFile(full);
-    res.writeHead(200, {
-      'Content-Type': MIME[extname(full)] ?? 'application/octet-stream',
-      'Content-Length': body.length,
-      'Cache-Control': 'no-cache',
-    });
-    res.end(body);
-  } catch {
-    send(res, 404, { error: 'not found' });
-  }
-}
-
-const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host ?? 'localhost'}`);
-
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204, corsHeaders());
-    return res.end();
-  }
-
-  if (url.pathname === '/healthz') {
-    return send(res, 200, { ok: true, aircraft: cache.payload?.count ?? 0, ageMs: cache.at ? Date.now() - cache.at : null });
-  }
-
-  if (url.pathname === '/api/aircraft') {
-    const radius = Math.min(Math.max(Number(url.searchParams.get('radius')) || RADIUS_NM, 1), 250);
-    try {
-      const payload = await getTraffic(radius);
-      return send(res, 200, payload, { 'Cache-Control': 'no-store' });
-    } catch (err) {
-      // Better to show the last good picture than an empty map.
-      if (cache.payload) {
-        console.warn(`[api] ${err.message} — serving ${Math.round((Date.now() - cache.at) / 1000)}s old data`);
-        return send(res, 200, { ...cache.payload, stale: true, ageMs: Date.now() - cache.at }, { 'Cache-Control': 'no-store' });
+  async function fetchUpstream(radius) {
+    const errors = [];
+    for (const source of SOURCES) {
+      const url = source.url(radius);
+      try {
+        const res = await fetchImpl(url, {
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'tinymel/0.1 (local airport viewer)',
+          },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const body = await res.json();
+        const list = source.list(body);
+        if (!Array.isArray(list)) throw new Error('unexpected payload shape');
+        const aircraft = list
+          .filter((a) => Number.isFinite(a.lat) && Number.isFinite(a.lon))
+          .map(toView);
+        return {
+          source: source.name,
+          generated: Date.now(),
+          count: aircraft.length,
+          // Diagnostics for skipped sources; clients ignore it.
+          upstreamErrors: errors,
+          aircraft,
+        };
+      } catch (err) {
+        errors.push(`${source.name}: ${err.message}`);
       }
-      console.error(`[api] ${err.message}`);
-      return send(res, 502, { error: err.message });
+    }
+    throw new Error(`all upstreams failed — ${errors.join('; ')}`);
+  }
+
+  function getTraffic(radius) {
+    const now = Date.now();
+    const entry = cacheByRadius.get(radius);
+    if (entry?.payload && now - entry.at < cacheMs) {
+      return Promise.resolve({ ...entry.payload, cached: true, ageMs: now - entry.at });
+    }
+    if (entry?.inflight) return entry.inflight;
+
+    const inflight = fetchUpstream(radius)
+      .then((payload) => {
+        const updatedAt = Date.now();
+        if (!cacheByRadius.has(radius) && cacheByRadius.size >= 20) {
+          cacheByRadius.delete(cacheByRadius.keys().next().value);
+        }
+        cacheByRadius.set(radius, { at: updatedAt, payload, inflight: null });
+        lastGood = { at: updatedAt, count: payload.count };
+        return payload;
+      })
+      .catch((err) => {
+        const current = cacheByRadius.get(radius);
+        if (current) current.inflight = null;
+        throw err;
+      });
+
+    if (!entry && cacheByRadius.size >= 20) {
+      cacheByRadius.delete(cacheByRadius.keys().next().value);
+    }
+    cacheByRadius.set(radius, { at: entry?.at ?? 0, payload: entry?.payload ?? null, inflight });
+    return inflight;
+  }
+
+  function corsHeaders() {
+    return {
+      'Access-Control-Allow-Origin': allowedOrigin,
+      'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Max-Age': '86400',
+      ...(allowedOrigin === '*' ? {} : { Vary: 'Origin' }),
+    };
+  }
+
+  function send(res, status, body, headers = {}, headOnly = false) {
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      ...corsHeaders(),
+      ...headers,
+    });
+    res.end(headOnly ? undefined : typeof body === 'string' ? body : JSON.stringify(body));
+  }
+
+  async function serveStatic(req, res, pathname) {
+    let decoded;
+    try {
+      decoded = decodeURIComponent(pathname === '/' ? '/index.html' : pathname);
+    } catch {
+      return send(res, 400, { error: 'bad request' });
+    }
+    const full = resolve(root, decoded.replace(/^\/+/, ''));
+    const rootDir = resolve(root) + sep;
+    if (!full.startsWith(rootDir)) {
+      return send(res, 403, { error: 'forbidden' });
+    }
+    try {
+      const info = await stat(full);
+      if (!info.isFile()) throw new Error('not a file');
+      const ext = extname(full);
+      const etag = `W/"${info.size.toString(16)}-${Math.floor(info.mtimeMs).toString(16)}"`;
+      const compressible = COMPRESSIBLE.has(ext) && info.size >= 1024;
+      const baseHeaders = {
+        'Cache-Control': 'no-cache',
+        ETag: etag,
+        ...(compressible ? { Vary: 'Accept-Encoding' } : {}),
+      };
+
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, baseHeaders);
+        return res.end();
+      }
+
+      const wantsGzip = compressible && String(req.headers['accept-encoding'] ?? '').includes('gzip');
+      let payload;
+      if (wantsGzip) {
+        const cacheKey = `${full}:${etag}`;
+        payload = gzipCache.get(cacheKey);
+        if (!payload) {
+          const raw = await readFile(full);
+          payload = await gzip(raw);
+          if (gzipCache.size >= 16) gzipCache.delete(gzipCache.keys().next().value);
+          gzipCache.set(cacheKey, payload);
+        }
+      } else {
+        payload = await readFile(full);
+      }
+
+      res.writeHead(200, {
+        'Content-Type': MIME[ext] ?? 'application/octet-stream',
+        'Content-Length': payload.length,
+        ...baseHeaders,
+        ...(wantsGzip ? { 'Content-Encoding': 'gzip' } : {}),
+      });
+      res.end(req.method === 'HEAD' ? undefined : payload);
+    } catch {
+      send(res, 404, { error: 'not found' });
     }
   }
 
-  if (url.pathname === '/api/meta') {
-    return send(res, 200, { icao: AIRPORT.icao, ...AIRPORT, radiusNm: RADIUS_NM, sources: SOURCES.map((s) => s.name) });
-  }
+  return http.createServer(async (req, res) => {
+    const url = new URL(req.url, `http://${req.headers.host ?? 'localhost'}`);
 
-  return serveStatic(req, res, url.pathname);
-});
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, corsHeaders());
+      return res.end();
+    }
 
-server.listen(PORT, () => {
-  console.log(
-    `tinymel  →  http://localhost:${PORT}  (${AIRPORT.icao}, r=${RADIUS_NM}nm, CORS ${ALLOWED_ORIGIN})`,
-  );
-});
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      return send(res, 405, { error: 'method not allowed' });
+    }
+
+    const headOnly = req.method === 'HEAD';
+
+    if (url.pathname === '/healthz') {
+      return send(
+        res,
+        200,
+        { ok: true, aircraft: lastGood.count, ageMs: lastGood.at ? Date.now() - lastGood.at : null },
+        {},
+        headOnly,
+      );
+    }
+
+    if (url.pathname === '/api/aircraft') {
+      const radius = Math.min(Math.max(Number(url.searchParams.get('radius')) || radiusNm, 1), 250);
+      try {
+        const payload = await getTraffic(radius);
+        return send(res, 200, payload, { 'Cache-Control': 'no-store' }, headOnly);
+      } catch (err) {
+        const entry = cacheByRadius.get(radius);
+        // Better to show the last good picture than an empty map.
+        if (entry?.payload) {
+          console.warn(`[api] ${err.message} — serving ${Math.round((Date.now() - entry.at) / 1000)}s old data`);
+          return send(
+            res,
+            200,
+            { ...entry.payload, stale: true, ageMs: Date.now() - entry.at },
+            { 'Cache-Control': 'no-store' },
+            headOnly,
+          );
+        }
+        console.error(`[api] ${err.message}`);
+        return send(res, 502, { error: err.message }, {}, headOnly);
+      }
+    }
+
+    if (url.pathname === '/api/meta') {
+      return send(
+        res,
+        200,
+        { icao: AIRPORT.icao, ...AIRPORT, radiusNm, sources: SOURCES.map((s) => s.name) },
+        {},
+        headOnly,
+      );
+    }
+
+    return serveStatic(req, res, (req.url ?? '/').split('?')[0]);
+  });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const server = createServer();
+  server.listen(PORT, () => {
+    console.log(
+      `tinymel  →  http://localhost:${PORT}  (${AIRPORT.icao}, r=${RADIUS_NM}nm, CORS ${ALLOWED_ORIGIN})`,
+    );
+  });
+}

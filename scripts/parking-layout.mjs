@@ -101,7 +101,7 @@ export function bakeParking(scene) {
   const metresPerLongitudeDegree = metresPerLatitudeDegree * Math.cos(((south + north) / 2) * Math.PI / 180);
   const toGround = ([lat, lon]) => [(lon - west) * metresPerLongitudeDegree, (north - lat) * metresPerLatitudeDegree];
   const toCoordinates = ([x, y]) => [north - y / metresPerLatitudeDegree, west + x / metresPerLongitudeDegree]
-    .map((coordinate) => Number(coordinate.toFixed(7)));
+    .map((coordinate) => Number(coordinate.toFixed(6)));
 
   const aisles = scene.roads.filter(([kind, , , , grade]) => kind === 'parking-aisle' && grade === 0)
     .map(([, width, , , , coordinates]) => ({ width, points: coordinates.map(toGround) }));
