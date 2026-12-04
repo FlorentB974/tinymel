@@ -31,6 +31,34 @@ const liveries = {
   ETD: { title: 'ETIHAD', body: '#f2eee0', tail: '#c49a5e', ink: '#8c6430', badge: 'grid' },
   QTR: { title: 'QATAR', body: '#f0efeb', tail: '#dcddda', ink: '#742446', badge: 'oryx' },
   PAL: { title: 'Philippines', body: white, tail: white, badge: 'philippines' },
+  THY: { title: 'TURKISH AIRLINES', body: white, tail: '#c82032', ink: '#1d2b3a', badge: 'globe' },
+  ANA: { title: 'ANA', body: white, tail: '#153a7a', stripe: ['#184896'], ink: '#153a7a', badge: 'ana' },
+  GIA: { title: 'Garuda Indonesia', body: white, tail: '#1b6d8a', engine: '#1b6d8a', ink: '#184b6b', badge: 'bird' },
+  BTK: { title: 'Batik Air', body: white, tail: '#742862', rear: '#9a2759', ink: '#6e2152', badge: 'flower' },
+  ALK: { title: 'SriLankan', body: white, tail: '#1e3968', stripe: ['#c4263b', '#e0a938'], ink: '#1e3968', badge: 'bird' },
+  RBA: { title: 'Royal Brunei', body: white, tail: '#f4c73c', rear: '#f4c73c', ink: '#2c2c28', badge: 'ribbon' },
+  LAN: { title: 'LATAM', body: white, tail: '#27245b', ink: '#27245b', badge: 'latam' },
+  AIC: { title: 'AIR INDIA', body: white, tail: '#c42138', stripe: ['#4e2466', '#d84534'], ink: '#8b1e3b', badge: 'ribbon' },
+  CEB: { title: 'cebu pacific', body: white, tail: '#f5c72c', rear: '#0c78b8', ink: '#0c78b8', badge: 'sun' },
+  CXA: { title: 'XIAMENAIR', body: white, tail: '#1b68a8', stripe: ['#2680c4'], ink: '#1b68a8', badge: 'bird' },
+  CHH: { title: 'HAINAN AIRLINES', body: white, tail: '#c82034', stripe: ['#d68e2e'], ink: '#9e1c2b', badge: 'redBird' },
+  CSH: { title: 'SHANGHAI AIRLINES', body: white, tail: '#c82436', ink: '#9e1d2b', badge: 'crane' },
+  CSC: { title: 'SICHUAN AIRLINES', body: white, tail: '#c62436', ink: '#a31f2d', badge: 'redBird' },
+  DKH: { title: 'JUNEYAO AIR', body: white, tail: '#9e285a', ink: '#87204d', badge: 'flower' },
+  CBJ: { title: 'CAPITAL AIRLINES', body: white, tail: '#c92338', ink: '#9e1c2e', badge: 'redBird' },
+  UTY: { title: 'Alliance', body: white, tail: '#1c3c6e', rear: '#1c3c6e', ink: '#1c3c6e', badge: 'star' },
+  LNK: { title: 'Link Airways', body: white, tail: '#1a5e78', stripe: ['#257a94'], ink: '#1a5e78', badge: 'ribbon' },
+  SHP: { title: 'Sharp Airlines', body: white, tail: '#1d4d82', stripe: ['#c92f3b'], ink: '#1d4d82', badge: 'ribbon' },
+  NWK: { title: 'QANTASLINK', body: white, tail: '#d92d35', rear: '#d92d35', tip: '#d92d35', badge: 'kangaroo' },
+  EFA: { title: 'QANTAS FREIGHT', body: white, tail: '#d92d35', rear: '#d92d35', tip: '#d92d35', badge: 'kangaroo' },
+  TFX: { title: 'TEAM GLOBAL', body: '#e9ebea', tail: '#0b785c', stripe: ['#0b785c'], ink: '#0b785c', badge: 'ribbon' },
+  PFY: { title: 'Pel-Air', body: white, tail: '#1c3a62', stripe: ['#2c5a8a'], ink: '#1c3a62', badge: 'ribbon' },
+  FDX: { title: 'FedEx', body: white, tail: '#4d148c', ink: '#4d148c', badge: 'fedex' },
+  UPS: { title: 'UPS', body: white, tail: '#351c15', rear: '#351c15', engine: '#351c15', ink: '#351c15', badge: 'shield' },
+  DHL: { title: 'DHL', body: '#f7c72c', tail: '#f7c72c', rear: '#d40511', engine: '#f7c72c', ink: '#d40511', badge: 'dhl' },
+  AMV: { title: 'AMBULANCE', body: white, tail: '#176480', stripe: ['#2689a4'], ink: '#176480', badge: 'cross' },
+  RFD: { title: 'RFDS', body: white, tail: '#1a4278', stripe: ['#c42636'], ink: '#1a4278', badge: 'cross' },
+  POL: { title: 'POLICE', body: '#1f365c', tail: '#1f365c', stripe: ['#e2e7ec'], ink: '#f2f5f7', badge: 'star' },
 };
 
 const aliases = {
@@ -39,22 +67,48 @@ const aliases = {
   MU: 'CES', CA: 'CCA', CI: 'CAL', UA: 'UAL', JL: 'JAL', HA: 'HAL', VN: 'HVN',
   MH: 'MAS', TG: 'THA', OZ: 'AAR', KE: 'KAL', AK: 'AXM', XAX: 'AXM', D7: 'AXM',
   FJ: 'FJI', EY: 'ETD', QR: 'QTR', PR: 'PAL', TR: 'TGW',
+  TK: 'THY', NH: 'ANA', GA: 'GIA', ID: 'BTK', OD: 'BTK', MXD: 'BTK',
+  UL: 'ALK', BI: 'RBA', LA: 'LAN', LPE: 'LAN', AI: 'AIC', '5J': 'CEB',
+  MF: 'CXA', HU: 'CHH', FM: 'CSH', '3U': 'CSC', HO: 'DKH', JD: 'CBJ',
+  QQ: 'UTY', FC: 'LNK', SH: 'SHP', FX: 'FDX', '5X': 'UPS',
+  TMN: 'DHL', SQC: 'SIA', FD: 'AXM',
 };
 const operatorCodes = new Map([
-  ['qantaslink', 'QLK'], ['qantas airways', 'QFA'], ['qantas', 'QFA'],
-  ['jetstar airways', 'JST'], ['jetstar', 'JST'], ['virgin australia', 'VOZ'],
-  ['regional express', 'REX'], ['rex airlines', 'REX'], ['emirates airline', 'UAE'],
+  ['qantaslink', 'QLK'], ['qantas airways', 'QFA'], ['qantas freight', 'EFA'], ['express freighters', 'EFA'],
+  ['qantas', 'QFA'], ['jetstar airways', 'JST'], ['jetstar', 'JST'], ['virgin australia', 'VOZ'],
+  ['regional express', 'REX'], ['rex airlines', 'REX'], ['emirates airline', 'UAE'], ['emirates', 'UAE'],
   ['airasia x', 'AXM'], ['airasia', 'AXM'], ['malaysia airlines', 'MAS'],
+  ['turkish airlines', 'THY'], ['all nippon airways', 'ANA'], ['garuda indonesia', 'GIA'],
+  ['batik air', 'BTK'], ['srilankan airlines', 'ALK'], ['royal brunei', 'RBA'],
+  ['latam airlines', 'LAN'], ['latam', 'LAN'], ['air india', 'AIC'], ['cebu pacific', 'CEB'],
+  ['xiamenair', 'CXA'], ['xiamen airlines', 'CXA'], ['hainan airlines', 'CHH'],
+  ['shanghai airlines', 'CSH'], ['sichuan airlines', 'CSC'], ['juneyao air', 'DKH'],
+  ['beijing capital', 'CBJ'], ['alliance airlines', 'UTY'], ['link airways', 'LNK'],
+  ['sharp airlines', 'SHP'], ['network aviation', 'NWK'], ['pel-air', 'PFY'],
+  ['team global express', 'TFX'], ['toll aviation', 'TFX'], ['fedex', 'FDX'], ['federal express', 'FDX'],
+  ['united parcel service', 'UPS'], ['tasman cargo', 'DHL'], ['dhl', 'DHL'],
+  ['ambulance victoria', 'AMV'], ['air ambulance victoria', 'AMV'],
+  ['royal flying doctor', 'RFD'], ['victoria police', 'POL'],
 ]);
+const sortedOperatorKeys = [...operatorCodes.entries()].sort((a, b) => b[0].length - a[0].length);
 
 const neutral = { body: white, tail: '#59737c', tip: '#879b9f' };
 
 export function airlinePaint(aircraft) {
   const operator = String(aircraft.operator ?? '').trim().toLowerCase();
-  const prefix = String(aircraft.flight ?? '').trim().toUpperCase().match(/^([A-Z][A-Z0-9][A-Z]?)(?=\d)/)?.[1];
+  const prefix = String(aircraft.flight ?? '').trim().toUpperCase().match(/^([A-Z]{2,3}|[A-Z][0-9]|[0-9][A-Z])(?=\d)/)?.[1];
   const byCallsign = liveries[aliases[prefix] ?? prefix];
-  return byCallsign ?? liveries[operatorCodes.get(operator)]
-    ?? Object.values(liveries).find(({ title }) => title.toLowerCase() === operator) ?? neutral;
+  if (byCallsign) return byCallsign;
+  if (operator) {
+    const exact = liveries[operatorCodes.get(operator)];
+    if (exact) return exact;
+    for (const [key, code] of sortedOperatorKeys) {
+      if (operator.includes(key)) return liveries[code];
+    }
+    const byTitle = Object.values(liveries).find(({ title }) => title.toLowerCase() === operator);
+    if (byTitle) return byTitle;
+  }
+  return neutral;
 }
 
 function poly(ctx, points, color) {
@@ -144,6 +198,38 @@ export function paintTailBadge(ctx, kind, mirror) {
     for (const x of [.39, .54, .69]) for (const y of [.38, .57]) {
       poly(ctx, [[x, y - .064], [x + .064, y], [x, y + .064], [x - .064, y]], cream);
     }
+    return;
+  }
+  if (kind === 'cross') {
+    poly(ctx, [[.44, .31], [.60, .31], [.60, .71], [.44, .71]], '#dc2838');
+    poly(ctx, [[.32, .43], [.72, .43], [.72, .59], [.32, .59]], '#dc2838');
+    return;
+  }
+  if (kind === 'fedex') {
+    poly(ctx, [[.54, 0], [1, 0], [1, 1], [.44, 1]], '#ff6200');
+    return;
+  }
+  if (kind === 'latam') {
+    poly(ctx, [[0, .58], [.78, .12], [.88, .35], [0, .82]], '#e41e4d');
+    poly(ctx, [[0, .82], [.88, .35], [.96, .58], [0, 1]], '#87519c');
+    return;
+  }
+  if (kind === 'ana') {
+    poly(ctx, [[.34, 0], [.62, 0], [.42, 1], [.14, 1]], '#1f6bd6');
+    poly(ctx, [[.62, 0], [.82, 0], [.62, 1], [.42, 1]], '#2b9be3');
+    return;
+  }
+  if (kind === 'sun') {
+    disk(ctx, .53, .51, .21, cream);
+    disk(ctx, .53, .51, .13, '#0c78b8');
+    return;
+  }
+  if (kind === 'shield') {
+    poly(ctx, [[.34, .30], [.70, .30], [.68, .60], [.52, .75], [.36, .60]], '#ffb500');
+    return;
+  }
+  if (kind === 'dhl') {
+    poly(ctx, [[.20, .46], [.84, .34], [.78, .54], [.14, .66]], '#d40511');
     return;
   }
   const mark = kind === 'bird' ? '#e3bb64' : kind === 'redBird' || kind === 'oryx' ? '#9a254a' : cream;

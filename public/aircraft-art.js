@@ -4,21 +4,40 @@ import { airlinePaint, paintTailBadge } from './aircraft-liveries.js';
 // Dimensions are representative for each ICAO type family.
 const AIRFRAMES = {
   A20N: [38, 36, 4, 'jet'], A21N: [45, 36, 4, 'jet'],
+  A306: [54, 45, 5.6, 'wide'], A30B: [54, 45, 5.6, 'wide'],
   A319: [34, 34, 4, 'jet'], A320: [38, 35, 4, 'jet'], A321: [45, 36, 4, 'jet'],
   A332: [59, 60, 5.6, 'wide'], A333: [64, 60, 5.6, 'wide'],
-  A339: [64, 64, 5.6, 'wide'], A359: [67, 65, 6, 'wide'], A35K: [74, 65, 6, 'wide'],
+  A339: [64, 64, 5.6, 'wide'], A343: [64, 60, 5.6, 'quad'], A346: [75, 63, 5.6, 'quad'],
+  A359: [67, 65, 6, 'wide'], A35K: [74, 65, 6, 'wide'],
   A388: [73, 80, 7, 'quad'],
+  BCS1: [35, 35, 3.7, 'jet'], BCS3: [39, 35, 3.7, 'jet'],
+  B712: [38, 28, 3.3, 'rearJet'],
+  B733: [33, 29, 3.8, 'jet'], B734: [36, 29, 3.8, 'jet'],
   B737: [34, 34, 3.8, 'jet'], B738: [40, 36, 3.8, 'jet'], B739: [42, 36, 3.8, 'jet'],
   B38M: [40, 36, 3.8, 'jet'], B39M: [42, 36, 3.8, 'jet'],
   B744: [71, 64, 6.5, 'quad'], B748: [76, 68, 6.5, 'quad'],
-  B763: [55, 48, 5, 'wide'], B772: [64, 61, 6.2, 'wide'],
-  B773: [74, 61, 6.2, 'wide'], B77L: [64, 65, 6.2, 'wide'], B77W: [74, 65, 6.2, 'wide'],
+  B752: [47, 38, 3.8, 'jet'], B753: [54, 38, 3.8, 'jet'],
+  B762: [49, 48, 5, 'wide'], B763: [55, 48, 5, 'wide'],
+  B772: [64, 61, 6.2, 'wide'], B773: [74, 61, 6.2, 'wide'],
+  B77L: [64, 65, 6.2, 'wide'], B77W: [74, 65, 6.2, 'wide'],
   B788: [57, 60, 5.8, 'wide'], B789: [63, 60, 5.8, 'wide'], B78X: [68, 60, 5.8, 'wide'],
+  E170: [30, 26, 3.0, 'jet'], E175: [32, 26, 3.0, 'jet'],
   E190: [36, 29, 3.1, 'jet'], E195: [39, 29, 3.1, 'jet'], E295: [41, 35, 3.1, 'jet'],
   F100: [36, 28, 3.3, 'rearJet'], F70: [31, 28, 3.3, 'rearJet'],
+  CL60: [21, 20, 2.5, 'rearJet'], GLF5: [29, 28, 2.4, 'rearJet'],
+  GLF6: [30, 30, 2.5, 'rearJet'], GLEX: [30, 29, 2.5, 'rearJet'],
+  C56X: [16, 17, 1.8, 'rearJet'], PC24: [17, 17, 1.8, 'rearJet'],
+  DH8A: [22, 26, 2.7, 'prop'], DH8B: [22, 26, 2.7, 'prop'],
   DH8C: [26, 27, 2.7, 'prop'], DH8D: [33, 28, 2.7, 'prop'],
   AT72: [27, 27, 2.8, 'prop'], AT76: [27, 27, 2.8, 'prop'],
-  BE20: [13, 17, 1.5, 'prop'], C208: [13, 16, 1.7, 'light'],
+  SF34: [20, 21, 2.2, 'prop'], SW4: [18, 17, 1.9, 'prop'],
+  B190: [18, 18, 1.7, 'prop'], B350: [14, 18, 1.6, 'prop'], BE20: [13, 17, 1.5, 'prop'],
+  C208: [13, 16, 1.7, 'light'], PC12: [14, 16, 1.6, 'light'],
+  C172: [8, 11, 1.2, 'light'], SR22: [8, 12, 1.2, 'light'],
+  PA28: [7, 11, 1.2, 'light'], DA40: [8, 12, 1.2, 'light'],
+  A139: [14, 14, 2.5, 'heli'], EC35: [12, 10, 2.2, 'heli'],
+  EC45: [13, 11, 2.3, 'heli'], B412: [13, 14, 2.4, 'heli'],
+  S76: [13, 13, 2.4, 'heli'], R44: [9, 10, 1.8, 'heli'],
 };
 const GENERIC = {
   A1: [9, 11, 1.3, 'light'],
@@ -71,6 +90,7 @@ function rgb(hex) {
 function buildModel([length, span, width, family], paint) {
   const faces = [];
   const decals = [];
+  const lights = [];
   const radius = width / 2;
   const base = radius + Math.max(width * .39, .7);
   const prop = family === 'prop' || family === 'light';
@@ -93,6 +113,12 @@ function buildModel([length, span, width, family], paint) {
       face([top[i], bottom[i], bottom[j], top[j]], edge);
     }
     return skin;
+  }
+
+  function gearSlab(top, depth) {
+    const start = faces.length;
+    slab(top, depth, rubber);
+    for (let i = start; i < faces.length; i++) faces[i].gear = true;
   }
 
   function tube(x, rings, segments, material) {
@@ -119,7 +145,9 @@ function buildModel([length, span, width, family], paint) {
     slab([[-radius * .88, nose + 1, 2.17], [radius * .88, nose + 1, 2.17],
       [radius * .88, nose + .38, 2.17], [-radius * .88, nose + .38, 2.17]], .1, glass);
     slab([[-.18, -.25, 2.38], [.18, -.25, 2.38], [.18, .16, 2.38], [-.18, .16, 2.38]], .21, '#ed9c26');
-    return { faces, decals, metres: Math.max(length, span) * 1.15, family };
+    lights.push({ pos: [0, -.05, 2.45], color: '#ffb84d', kind: 'nav' });
+    lights.push({ pos: [0, nose, 1.5], color: '#fff4cc', kind: 'landing' });
+    return { faces, decals, lights, metres: Math.max(length, span) * 1.15, family };
   }
 
   const bodyStations = [-.5, -.488, -.471, -.445, -.418, -.371, -.30, .24, .28, .336, .40, .46, .50];
@@ -193,6 +221,7 @@ function buildModel([length, span, width, family], paint) {
       const lamp = side < 0 ? '#f88473' : '#79eeb5';
       const lx = tip * .963, ly = wingTip + length * .013, lz = height + width * .39;
       slab([[lx - .26, ly - .2, lz], [lx + .26, ly - .2, lz], [lx + .26, ly + .2, lz], [lx - .26, ly + .2, lz]], .09, lamp);
+      lights.push({ pos: [lx, ly, lz], color: side < 0 ? '#ff6f61' : '#57f2a6', kind: 'nav' });
 
       const tTail = prop || family === 'rearJet';
       const hz = tTail ? base + radius * 2.06 : base + radius * .22;
@@ -253,8 +282,8 @@ function buildModel([length, span, width, family], paint) {
 
     if (family === 'heli') continue;
     const gear = side * radius * .96;
-    slab([[gear - .35, length * .082, .76], [gear + .35, length * .082, .76],
-      [gear + .35, length * .116, .76], [gear - .35, length * .116, .76]], .76, rubber);
+    gearSlab([[gear - .35, length * .082, .76], [gear + .35, length * .082, .76],
+      [gear + .35, length * .116, .76], [gear - .35, length * .116, .76]], .76);
 
     const horizon = Math.sin(Math.PI / 6);
     const labelRadius = radius * .88;
@@ -271,9 +300,9 @@ function buildModel([length, span, width, family], paint) {
     const windowRows = family === 'quad' && span > length ? [.12, .49] : [.13];
     for (const row of windowRows) {
       decal([side * radius * (row > .4 ? .87 : .98), nose + length * .159, base + upright * row],
-        [0, length * .58, 0], [0, 0, -width * .10], [side, 0, row], (ctx, detail) => {
+        [0, length * .58, 0], [0, 0, -width * .10], [side, 0, row], (ctx, detail, theme) => {
           if (!detail) return;
-          ctx.fillStyle = '#425561';
+          ctx.fillStyle = theme === 'night' ? '#ffd98a' : theme === 'dusk' ? '#e9c17a' : '#425561';
           for (let i = 0; i < (length > 55 ? 30 : 23); i++) ctx.fillRect(i / (length > 55 ? 30 : 23), 0, .013, .49);
           ctx.strokeStyle = '#647985';
           ctx.lineWidth = .016;
@@ -286,7 +315,9 @@ function buildModel([length, span, width, family], paint) {
     const across = span * .47;
     slab([[-across, -1, base + radius * 1.46], [across, -1, base + radius * 1.46],
       [across, -.68, base + radius * 1.46], [-across, -.68, base + radius * 1.46]], .08, '#475b60');
+    lights.push({ pos: [0, tail * .85, base + radius * 1.1], color: '#ff6f61', kind: 'nav' });
   }
+  lights.push({ pos: [0, nose + length * .17, base - radius * .3], color: '#fff4cc', kind: 'landing' });
 
   const finStart = tail - length * .233;
   const finSpan = length * .222;
@@ -298,6 +329,7 @@ function buildModel([length, span, width, family], paint) {
       [x, finStart + finSpan * .74, z + finHeight * .99], [x, finStart + finSpan, z]];
     if (normalFor(fin)[0] * side < 0) fin = fin.reverse();
     const panel = face(fin, paint.tail);
+    panel.tailFin = true;
     const mirrored = side === 1;
     const start = mirrored ? finStart + finSpan : finStart;
     panel.ink = { origin: [x + side * .025, start, z + finHeight], u: [0, -side * finSpan, 0], v: [0, 0, -finHeight], draw(ctx) {
@@ -311,12 +343,21 @@ function buildModel([length, span, width, family], paint) {
     } };
   }
 
-  slab([[-.27, nose + length * .19, .66], [.27, nose + length * .19, .66],
-    [.27, nose + length * .216, .66], [-.27, nose + length * .216, .66]], .66, rubber);
-  return { faces, decals, metres: Math.max(length, span) * 1.15, family };
+  gearSlab([[-.27, nose + length * .19, .66], [.27, nose + length * .19, .66],
+    [.27, nose + length * .216, .66], [-.27, nose + length * .216, .66]], .66);
+  return { faces, decals, lights, metres: Math.max(length, span) * 1.15, family };
 }
 
-export function renderAircraft(canvas, art, { heading, pitch, detail }) {
+export function renderAircraft(canvas, art, {
+  heading,
+  pitch,
+  detail,
+  theme = 'day',
+  airborne = false,
+  gearDown = true,
+  climb = 0,
+  landingLight = false,
+}) {
   const dimension = detail ? 360 : 96;
   if (canvas.width !== dimension) canvas.width = canvas.height = dimension;
   const ctx = canvas.getContext('2d');
@@ -327,8 +368,15 @@ export function renderAircraft(canvas, art, { heading, pitch, detail }) {
 
   const angle = heading * Math.PI / 180;
   const sin = Math.sin(angle), cos = Math.cos(angle);
+  const climbDeg = Math.max(-8, Math.min(8, Number(climb) || 0));
+  const climbRad = climbDeg * Math.PI / 180;
+  const sinC = Math.sin(climbRad), cosC = Math.cos(climbRad);
+  const bodyPos = climbDeg ? ([x, y, z]) => [x, y * cosC + z * sinC, -y * sinC + z * cosC] : (p) => p;
   const tilt = Math.sqrt(1 - pitch * pitch);
-  const world = ([x, y, z]) => [x * cos - y * sin, x * sin + y * cos, z];
+  const world = (p) => {
+    const [x, y, z] = bodyPos(p);
+    return [x * cos - y * sin, x * sin + y * cos, z];
+  };
   const screen = ([x, y, z]) => [x, y * pitch - z * tilt, y * tilt + z * pitch];
   const project = (position) => screen(world(position));
   const facing = (normal) => screen(world(normal))[2];
@@ -340,37 +388,47 @@ export function renderAircraft(canvas, art, { heading, pitch, detail }) {
     const v = project(mark.v);
     ctx.save();
     ctx.transform(u[0], u[1], v[0], v[1], x, y);
-    mark.draw(ctx, detail);
+    mark.draw(ctx, detail, theme);
     ctx.restore();
   }
 
-  ctx.beginPath();
-  for (const { points } of art.faces) {
-    const shadow = points.map((p) => {
-      const [x, y, z] = world(p);
-      return screen([x + z * .54, y + z * .42, 0]);
-    });
-    const area = shadow.reduce((s, p, i) => {
-      const q = shadow[(i + 1) % shadow.length];
-      return s + p[0] * q[1] - p[1] * q[0];
-    }, 0);
-    if (area < 0) shadow.reverse();
-    appendPath(ctx, shadow);
+  if (!airborne) {
+    ctx.beginPath();
+    for (const { points } of art.faces) {
+      const shadow = points.map((p) => {
+        const [x, y, z] = world(p);
+        return screen([x + z * .54, y + z * .42, 0]);
+      });
+      const area = shadow.reduce((s, p, i) => {
+        const q = shadow[(i + 1) % shadow.length];
+        return s + p[0] * q[1] - p[1] * q[0];
+      }, 0);
+      if (area < 0) shadow.reverse();
+      appendPath(ctx, shadow);
+    }
+    ctx.fillStyle = theme === 'night' ? '#0e161858' : theme === 'dusk' ? '#1b26264c' : detail ? '#273a3742' : '#263a374b';
+    ctx.fill();
   }
-  ctx.fillStyle = detail ? '#273a3742' : '#263a374b';
-  ctx.fill();
 
   for (const face of art.faces) {
+    if (face.gear && !gearDown) continue;
     if (facing(face.normal) < .004) continue;
     const points = face.points.map(project);
     const depth = points.reduce((sum, point) => sum + point[2], 0) / points.length;
     drawables.push({ depth, points, face });
   }
   drawables.sort((a, b) => a.depth - b.depth);
+  const tint = theme === 'night' ? [0.80, 0.88, 1.04] : theme === 'dusk' ? [1.06, 0.94, 0.84] : [1, 1, 1];
   for (const { points, face } of drawables) {
     const normal = world(face.normal);
-    const shade = .66 + Math.max(0, normal.reduce((sum, n, i) => sum + n * light[i], 0)) * .4;
-    const color = 'rgb(' + face.color.map((n) => Math.min(255, Math.round(n * shade))).join(',') + ')';
+    const diffuse = Math.max(0, normal.reduce((sum, n, i) => sum + n * light[i], 0));
+    const shade = theme === 'night'
+      ? .44 + diffuse * .36 + (face.tailFin ? .26 : 0)
+      : theme === 'dusk'
+        ? .56 + diffuse * .44
+        : .66 + diffuse * .4;
+    const faceTint = theme === 'night' && face.tailFin ? [1.02, 0.96, 0.90] : tint;
+    const color = 'rgb(' + face.color.map((n, i) => Math.min(255, Math.round(n * shade * faceTint[i]))).join(',') + ')';
     ctx.beginPath();
     appendPath(ctx, points);
     ctx.fillStyle = ctx.strokeStyle = color;
@@ -387,6 +445,17 @@ export function renderAircraft(canvas, art, { heading, pitch, detail }) {
   if (detail) {
     for (const decal of art.decals) {
       if (facing(decal.normal) > .21) paintOnSurface(decal);
+    }
+  }
+  if (theme !== 'day' && art.lights?.length) {
+    for (const item of art.lights) {
+      if (item.kind === 'landing' && !landingLight) continue;
+      const [lx, ly] = project(item.pos);
+      const radius = (item.kind === 'landing' ? 3.2 : 1.7) * Math.max(1, art.metres / 42);
+      ctx.fillStyle = item.color + '44';
+      ctx.beginPath();
+      ctx.arc(lx, ly, radius, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 }
