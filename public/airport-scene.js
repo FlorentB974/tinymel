@@ -105,7 +105,7 @@ function makePath(points, close = false) {
   return path;
 }
 
-export function makeAirportScene(L, airport, scene, crs) {
+export function makeAirportScene(L, airport, scene, crs, { loadDetail } = {}) {
   const [[south, west], [north, east]] = scene.bounds;
   const corners = [[north, west], [north, east], [south, east], [south, west]];
   const projected = (coords) => crs.latLngToPoint(L.latLng(coords), DRAWING_ZOOM);
@@ -118,7 +118,8 @@ export function makeAirportScene(L, airport, scene, crs) {
   const coverage = L.bounds(ground);
   const boundsCache = new WeakMap();
   const pointsCache = new WeakMap();
-  const parkingMarkings = scene.parkingMarkings ?? [[corners, [], scene.parkingSpaces ?? []]];
+  let parkingMarkings = scene.parkingMarkings ?? (scene.parkingSpaces ? [[corners, [], scene.parkingSpaces]] : null);
+  let detailPromise = null;
   const parkingPaths = new WeakMap();
   const roadEnds = new Map();
   for (const [kind, , , , level, coords] of scene.roads) {
@@ -159,6 +160,7 @@ export function makeAirportScene(L, airport, scene, crs) {
   }
 
   function parkingInView(visible) {
+    if (!parkingMarkings) return [];
     const groups = [];
     for (const group of parkingMarkings) {
       const [bounds, inferred, mapped] = group;
@@ -173,6 +175,20 @@ export function makeAirportScene(L, airport, scene, crs) {
       groups.push(parkingPaths.get(group));
     }
     return groups;
+  }
+
+  function ensureDetail(renderer) {
+    if (parkingMarkings !== null || !loadDetail || detailPromise) return;
+    detailPromise = Promise.resolve()
+      .then(loadDetail)
+      .then((data) => {
+        parkingMarkings = Array.isArray(data?.parkingMarkings) ? data.parkingMarkings : [];
+        renderer._paintedView = null;
+        if (renderer._map) renderer._update();
+      })
+      .catch(() => {
+        parkingMarkings = [];
+      });
   }
 
   let overview = null;
@@ -262,6 +278,7 @@ export function makeAirportScene(L, airport, scene, crs) {
         visible: (coords) => touchesWindow(coords, padded),
         parkingInView,
       }, textures, roadEnds);
+      if (scale > 1.1 && parkingMarkings === null) ensureDetail(this);
     },
   });
 
