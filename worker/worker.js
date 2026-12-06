@@ -7,7 +7,9 @@
 // Then set the front-end's API base:
 //   <meta name="tinymel-api" content="https://tinymel-api.<you>.workers.dev/">
 
-const AIRPORT = { lat: -37.6733, lon: 144.8433 };
+import { AIRPORT_WEATHER_PRODUCTS, fetchAirportWeather } from '../public/weather-data.js';
+
+const AIRPORT = { lat: -37.6733, lon: 144.8433, icao: 'YMML' };
 
 // adsb.fi asks for <= 1 req/s; the edge cache means all visitors share the cost.
 const CACHE_SECONDS = 2;
@@ -87,29 +89,6 @@ async function fetchTraffic({ lat, lon, radius }) {
   throw new Error(`all upstreams failed — ${errors.join('; ')}`);
 }
 
-async function fetchWeather() {
-  const res = await fetch('https://aviationweather.gov/api/data/metar?ids=YMML&format=json', {
-    headers: { Accept: 'application/json', 'User-Agent': 'tinymel-edge/0.1' },
-    cf: { cacheTtl: 0 },
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const list = await res.json();
-  const m = Array.isArray(list) ? list[0] : null;
-  if (!m) throw new Error('empty METAR response');
-  return {
-    icao: 'YMML',
-    raw: m.rawOb ?? '',
-    observedAt: m.reportTime ?? (typeof m.obsTime === 'number' ? new Date(m.obsTime * 1000).toISOString() : null),
-    tempC: typeof m.temp === 'number' ? m.temp : null,
-    windDir: m.wdir === 'VRB' ? 'VRB' : typeof m.wdir === 'number' ? m.wdir : null,
-    windKt: typeof m.wspd === 'number' ? m.wspd : null,
-    gustKt: typeof m.wgst === 'number' ? m.wgst : null,
-    qnh: typeof m.altim === 'number' ? Math.round(m.altim) : null,
-    flightCategory: m.fltCat ?? '',
-    generated: Date.now(),
-  };
-}
-
 async function fetchRoute(callsign) {
   const res = await fetch(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(callsign)}`, {
     headers: { Accept: 'application/json', 'User-Agent': 'tinymel-edge/0.1' },
@@ -169,19 +148,24 @@ export default {
     }
 
     if (url.pathname === '/api/meta') {
-      return json({ ok: true, icao: 'YMML', features: ['weather', 'route'] }, 200, origin);
+      return json({ ok: true, icao: AIRPORT.icao, features: ['weather', 'route', 'forecast'] }, 200, origin);
     }
 
     const canCache = typeof caches !== 'undefined';
 
-    if (url.pathname === '/api/weather') {
-      const key = 'https://tinymel.internal/weather/YMML';
+    const weatherProduct = AIRPORT_WEATHER_PRODUCTS.get(url.pathname);
+    if (weatherProduct) {
+      const key = `https://tinymel.internal/weather/${weatherProduct.name}/${AIRPORT.icao}`;
       if (canCache) {
         const hit = await caches.default.match(key);
         if (hit) return json(await hit.json(), 200, origin, { 'X-Tinymel-Cache': 'hit' });
       }
       try {
-        const payload = await fetchWeather();
+        const payload = await fetchAirportWeather(AIRPORT.icao, weatherProduct, fetch, {
+          headers: { Accept: 'application/json', 'User-Agent': 'tinymel-edge/0.1' },
+          signal: AbortSignal.timeout(5000),
+          cf: { cacheTtl: 0 },
+        });
         if (canCache) {
           const put = caches.default.put(
             key,

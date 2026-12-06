@@ -131,6 +131,7 @@ const PALETTES = {
     runwayEndLamp: null,
     approachMount: '#65756c',
     approachLamp: '#fff1ad',
+    wetPavement: ['#293c4884', '#d6e7e5'],
     bridgeShadow: '#34443b64',
     bridgeUnder: '#576970',
     bridgeDeck: '#cdd4d0',
@@ -262,6 +263,7 @@ const PALETTES = {
     runwayEndLamp: '#5df09b',
     approachMount: '#424e48',
     approachLamp: '#ffeb94',
+    wetPavement: ['#1c263981', '#a5adc8'],
     bridgeShadow: '#1b242970',
     bridgeUnder: '#3d4a50',
     bridgeDeck: '#8f9796',
@@ -393,6 +395,7 @@ const PALETTES = {
     runwayEndLamp: '#4cf58e',
     approachMount: '#242d2b',
     approachLamp: '#fff1ad',
+    wetPavement: ['#0e1b2aa1', '#728fb0'],
     bridgeShadow: '#0a101480',
     bridgeUnder: '#242f35',
     bridgeDeck: '#495559',
@@ -476,6 +479,88 @@ function surfaceTile(base, variation, joints) {
   ctx.fillRect(48, 0, 0.5, 48);
   ctx.fillRect(0, 48, 0.5, 48);
   return tile;
+}
+
+const pavementTiles = new Map();
+function pavementTile(kind, palette) {
+  const wet = kind === 'wet';
+  const [coat, sky] = palette.wetPavement;
+  const key = wet ? coat : `snow:${palette.isNight}`;
+  if (pavementTiles.has(key)) return pavementTiles.get(key);
+  const tile = document.createElement('canvas');
+  const size = wet ? 224 : 128;
+  tile.width = tile.height = size;
+  const ctx = tile.getContext('2d');
+  ctx.fillStyle = wet ? coat : palette.isNight ? '#a5baca8c' : '#e1eee094';
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < (wet ? 44 : 33); i++) {
+    const x = 15 + variation(i, 31) * (size - 30);
+    const y = 4 + variation(i, 47) * (size - 8);
+    const rx = (wet ? 11 : 3) + variation(i, 71) * (wet ? 39 : 12);
+    const ry = 1 + variation(i, 51) * 7;
+    const angle = variation(i, 28) * .24 - .37;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.scale(1, ry / rx);
+    const sheen = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    const colour = wet ? sky : '#f4ffee';
+    sheen.addColorStop(0, `${colour}${wet ? (i % 4 ? '32' : '75') : '8a'}`);
+    sheen.addColorStop(.5, `${colour}${wet ? '17' : '28'}`);
+    sheen.addColorStop(1, `${colour}00`);
+    ctx.fillStyle = sheen;
+    ctx.fillRect(-rx, -rx, rx * 2, rx * 2);
+    ctx.restore();
+  }
+  pavementTiles.set(key, tile);
+  return tile;
+}
+
+const reflectionSprites = new Map();
+function reflectionSprite(colour) {
+  if (reflectionSprites.has(colour)) return reflectionSprites.get(colour);
+  const canvas = document.createElement('canvas');
+  canvas.width = 48;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+
+  // A soft wash surrounds the narrow reflection underneath the lamp.
+  ctx.save();
+  ctx.translate(24, 37);
+  ctx.scale(1, 2.2);
+  const spill = ctx.createRadialGradient(0, -5, 0, 0, 2, 23);
+  spill.addColorStop(0, `${colour}8f`);
+  spill.addColorStop(.35, `${colour}45`);
+  spill.addColorStop(1, `${colour}00`);
+  ctx.fillStyle = spill;
+  ctx.fillRect(-24, -17, 48, 41);
+  ctx.restore();
+
+  const specular = ctx.createLinearGradient(0, 10, 0, 122);
+  specular.addColorStop(0, `${colour}13`);
+  specular.addColorStop(.09, `${colour}bf`);
+  specular.addColorStop(.28, `${colour}72`);
+  specular.addColorStop(.61, `${colour}32`);
+  specular.addColorStop(1, `${colour}00`);
+  ctx.fillStyle = specular;
+  ctx.fill(new Path2D('M22 10 C18 19 16 29 19 49 L22 88 L25 122 L28 79 C28 56 31 36 28 25 L26 10Z'));
+
+  // Water breaks the specular streak into small alternating bright and dark ripples.
+  for (let i = 0; i < 23; i++) {
+    const y = 18 + i * 4.5;
+    const centre = 24 + (variation(i, 18) - .5) * 10;
+    const half = 2 + variation(i, 83) * (8 + i * .13);
+    const ripple = ctx.createLinearGradient(centre - half, y, centre + half, y);
+    ripple.addColorStop(0, `${colour}00`);
+    ripple.addColorStop(.49, colour);
+    ripple.addColorStop(1, `${colour}00`);
+    ctx.globalAlpha = (1 - i / 25) * (i % 3 ? .54 : .35);
+    ctx.globalCompositeOperation = i % 3 ? 'source-over' : 'destination-out';
+    ctx.fillStyle = ripple;
+    ctx.fillRect(centre - half, y, half * 2, 1.1 + variation(i, 23) * 2.4);
+  }
+  reflectionSprites.set(colour, canvas);
+  return canvas;
 }
 
 export function pixelsPerMetre(zoom) {
@@ -599,6 +684,7 @@ export function makeAirportScene(L, airport, scene, crs, { initialTheme = 'day',
   }
 
   let currentTheme = PALETTES[initialTheme] ? initialTheme : 'day';
+  let currentPavement = '';
   const overviews = new Map();
 
   // A failed detail fetch used to blank the markings for the rest of the session.
@@ -641,7 +727,7 @@ export function makeAirportScene(L, airport, scene, crs, { initialTheme = 'day',
       points: projectedPoints,
       visible: () => true,
       parkingInView,
-    }, texturesFor(theme), roadEnds, PALETTES[theme]);
+    }, texturesFor(theme), roadEnds, PALETTES[theme], currentPavement);
     overviews.set(theme, canvas);
     return canvas;
   }
@@ -666,17 +752,27 @@ export function makeAirportScene(L, airport, scene, crs, { initialTheme = 'day',
     setTheme(nextTheme) {
       if (!PALETTES[nextTheme] || nextTheme === currentTheme) return;
       currentTheme = nextTheme;
-      const nextOverview = prepareOverview(currentTheme);
-      if (this._overview && this._overview !== nextOverview) {
-        this._overview.remove();
-        this._overview = nextOverview;
-        if (this._container?.parentElement) {
-          this._container.parentElement.insertBefore(this._overview, this._container);
-        }
-        if (this._map) this._moveOverview(this._center ?? this._map.getCenter(), this._zoom ?? this._map.getZoom());
-      }
+      this._refreshPaint();
+    },
+
+    setPavement(weather) {
+      const pavement = weather === 'wet' || weather === 'snow' ? weather : '';
+      if (pavement === currentPavement) return;
+      currentPavement = pavement;
+      overviews.clear();
+      this._refreshPaint();
+    },
+
+    _refreshPaint() {
       this._paintedView = null;
-      if (this._map) this._update();
+      if (!this._map) return;
+      const nextOverview = prepareOverview(currentTheme);
+      if (this._overview !== nextOverview) {
+        this._overview.replaceWith(nextOverview);
+        this._overview = nextOverview;
+        this._moveOverview(this._center ?? this._map.getCenter(), this._zoom ?? this._map.getZoom());
+      }
+      this._update();
     },
 
     _moveOverview(center, zoom) {
@@ -729,7 +825,7 @@ export function makeAirportScene(L, airport, scene, crs, { initialTheme = 'day',
         points: projectedPoints,
         visible: (coords) => touchesWindow(coords, padded),
         parkingInView,
-      }, texturesFor(currentTheme), roadEnds, PALETTES[currentTheme]);
+      }, texturesFor(currentTheme), roadEnds, PALETTES[currentTheme], currentPavement);
       if (scale > 1.1 && parkingMarkings === null) ensureDetail(this);
     },
   });
@@ -741,11 +837,14 @@ export function makeAirportScene(L, airport, scene, crs, { initialTheme = 'day',
   });
 }
 
-function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project, geometry, textures, roadEnds, palette = PALETTES.day) {
+function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project, geometry, textures, roadEnds, palette, pavement) {
   const { points, visible, parkingInView } = geometry;
   const metre = METRE;
   const detail = scale > 1.1;
   const surface = (kind, fallback) => detail ? ctx.createPattern(textures[kind], 'repeat') : fallback;
+  const pavementFinish = pavement ? ctx.createPattern(pavementTile(pavement, palette), 'repeat') : null;
+  const wetLights = pavement === 'wet' && palette.isNight;
+  const groundLights = detail || (wetLights && scale >= .75);
 
   function grain(tiles) {
     const pattern = ctx.createPattern(tiles[Number(detail)], 'repeat');
@@ -771,6 +870,23 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  function reflection(x, y, colour, width, length, angle = 0) {
+    const ripple = variation(x, y);
+    const mirror = reflectionSprite(colour);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle + (ripple - .5) * .22);
+    ctx.globalAlpha = .43 + ripple * .52;
+    ctx.drawImage(mirror, -width / 2, -length * .12, width, length * (.64 + ripple * .50));
+    ctx.restore();
+  }
+
+  function edgeReflection(x, y, dx, dy, side, colour, width, length) {
+    // At pavement edges the nearby wet surface catches light from inward and below.
+    const angle = Math.atan2(1.05 - dx * side * .5, dy * side * .5) - Math.PI / 2;
+    reflection(x, y, colour, width, length, angle);
   }
 
   function lamp(x, y, color, strength) {
@@ -829,6 +945,17 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
 
   function stripPath(line, width, height = 0) {
     return makePath([...offsetLine(line, width / 2, height), ...offsetLine(line, -width / 2, height).reverse()], true);
+  }
+
+  function taxiwayLights({ line, width }, centre, edge) {
+    pointsAlong(line, 11 * metre, (x, y) => {
+      if (viewport.contains([x, y])) centre(x, y);
+    });
+    for (const side of [-1, 1]) {
+      pointsAlong(offsetLine(line, side * width * .54), 24 * metre, (x, y, dx, dy) => {
+        if (viewport.contains([x, y])) edge(x, y, dx, dy, side);
+      });
+    }
   }
 
   function lineDistances(line) {
@@ -1103,18 +1230,48 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
   }
 
   const apronSurface = surface('apron', palette.apronFallback);
+  const visibleStands = scene.stands.filter(visible);
+  const litAprons = wetLights && groundLights ? new Path2D() : null;
   for (const coords of airport.aprons.filter(visible)) {
     const path = makePath(points(coords), true);
     fill(path, apronSurface);
+    if (pavementFinish) fill(path, pavementFinish);
+    if (litAprons) litAprons.addPath(path);
     stroke(path, palette.apronStroke, 1.05);
+  }
+  if (litAprons) {
+    ctx.save();
+    ctx.clip(litAprons);
+    for (const coords of visibleStands) {
+      const [x, y] = points(coords).at(-1);
+      if (viewport.contains([x, y])) reflection(x, y, palette.standFlood, 30 * metre, 62 * metre);
+    }
+    ctx.restore();
   }
 
   const taxiways = scene.taxiways.filter(([, , coords]) => visible(coords))
-    .map(([ref, width, coords]) => ({ ref, width: width * metre, line: points(coords) }));
+    .map(([ref, width, coords]) => {
+      const line = points(coords);
+      return { ref, width: width * metre, line, path: stripPath(line, width * metre) };
+    });
   const taxiSurface = surface('taxiway', palette.taxiFallback);
   for (const { line, width } of taxiways) fill(stripPath(line, width + 2.8), palette.taxiShoulder);
   for (const { line, width } of taxiways) fill(stripPath(line, width + .6), palette.taxiEdge);
-  for (const { line, width } of taxiways) fill(stripPath(line, width), taxiSurface);
+  for (const { path } of taxiways) {
+    fill(path, taxiSurface);
+    if (pavementFinish) fill(path, pavementFinish);
+  }
+  if (wetLights && groundLights) {
+    for (const taxiway of taxiways) {
+      if (!taxiway.ref) continue;
+      ctx.save();
+      ctx.clip(taxiway.path);
+      taxiwayLights(taxiway,
+        (x, y) => reflection(x, y, palette.taxiCentreLamp, 4.4, 11),
+        (x, y, dx, dy, side) => edgeReflection(x, y, dx, dy, side, palette.taxiEdgeLamp, 6, 15));
+      ctx.restore();
+    }
+  }
   for (const { line, width, ref } of taxiways) {
     if (detail && ref) {
       stroke(makePath(offsetLine(line, width * .445)), palette.taxiShoulderLine, .22);
@@ -1124,17 +1281,13 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
     stroke(makePath(line), palette.taxiCentreLine, detail ? .49 : .82);
   }
 
-  if (detail) {
-    for (const { ref, width, line } of taxiways) {
-      if (!ref) continue;
-      pointsAlong(line, 11 * metre, (x, y) => {
-        if (viewport.contains([x, y])) lamp(x, y, palette.taxiCentreLamp, .42);
-      });
-      for (const side of [-1, 1]) {
-        pointsAlong(offsetLine(line, side * width * .54), 24 * metre, (x, y) => {
-          if (viewport.contains([x, y])) lamp(x, y, palette.taxiEdgeLamp, .44);
-        });
-      }
+  if (groundLights) {
+    const strength = detail ? 1 : .72;
+    for (const taxiway of taxiways) {
+      if (!taxiway.ref) continue;
+      taxiwayLights(taxiway,
+        (x, y) => lamp(x, y, palette.taxiCentreLamp, .42 * strength),
+        (x, y) => lamp(x, y, palette.taxiEdgeLamp, .44 * strength));
     }
   }
 
@@ -1152,8 +1305,7 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
     ctx.restore();
   }
 
-  const visibleStands = scene.stands.filter(visible);
-  if (palette.standFlood && detail) {
+  if (palette.standFlood && groundLights) {
     for (const coords of visibleStands) {
       const line = points(coords);
       const head = line.at(-1);
@@ -1200,14 +1352,40 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
     const path = makePath(line);
     const dx = line.at(-1)[0] - line[0][0], dy = line.at(-1)[1] - line[0][1];
     const widthScale = PITCH_SCALE * Math.hypot(dx, dy / PITCH_SCALE) / Math.hypot(dx, dy);
-    const width = (runway.ref === '16/34' ? 60 : 45) * metre * widthScale;
+    const groundWidth = (runway.ref === '16/34' ? 60 : 45) * metre;
+    const width = groundWidth * widthScale;
+    const edges = [-1, 1].map((side) => ({ side, line: offsetLine(line, width * .47 * side) }));
+    const thresholds = [line[0], line.at(-1)].map((end, index) => {
+      const other = index === 0 ? line.at(-1) : line[0];
+      return { end, angle: Math.atan2(other[1] - end[1], other[0] - end[0]) + Math.PI / 2 };
+    });
     stroke(path, palette.runwayShoulder, width + 9);
     stroke(path, palette.runwayEdgeStripe, width + 3);
     stroke(path, surface('runway', palette.runwayFallback), width);
+    if (pavementFinish) stroke(path, pavementFinish, width);
+    if (wetLights) {
+      ctx.save();
+      ctx.clip(stripPath(line, groundWidth));
+      for (const { side, line: edge } of edges) {
+        pointsAlong(edge, 16, (x, y, dx, dy) => {
+          if (viewport.contains([x, y])) edgeReflection(x, y, dx, dy, side, palette.runwayEdgeLamp, 7.5, 19);
+        });
+      }
+      if (palette.runwayEndLamp) {
+        for (const { end, angle } of thresholds) {
+          if (!viewport.contains(end)) continue;
+          ctx.save();
+          ctx.translate(...end);
+          ctx.rotate(angle);
+          for (let k = -3; k <= 3; k++) reflection(k * width * .12, -1, palette.runwayEndLamp, 5, 12, Math.PI);
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+    }
     stroke(path, palette.runwayCentreLine, detail ? .89 : 1.4, [9, 11]);
 
-    for (const side of [-1, 1]) {
-      const edge = offsetLine(line, width * .47 * side);
+    for (const { line: edge } of edges) {
       if (detail) stroke(makePath(edge), palette.runwayEdgeLine, .38);
       pointsAlong(edge, 16, (x, y) => {
         if (viewport.contains([x, y])) lamp(x, y, palette.runwayEdgeLamp, .48);
@@ -1215,12 +1393,10 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
     }
 
     const names = String(runway.ref).split('/');
-    for (const [index, end] of [line[0], line.at(-1)].entries()) {
-      const other = index === 0 ? line.at(-1) : line[0];
-      const angle = Math.atan2(other[1] - end[1], other[0] - end[0]);
+    for (const [index, { end, angle }] of thresholds.entries()) {
       ctx.save();
       ctx.translate(...end);
-      ctx.rotate(angle + Math.PI / 2);
+      ctx.rotate(angle);
       ctx.fillStyle = palette.runwayThreshold;
       for (const offset of [-0.38, -0.28, -0.18, 0.12, 0.22, 0.32]) ctx.fillRect(width * offset, -12, width * 0.055, 8);
       ctx.textAlign = 'center';

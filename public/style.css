@@ -35,6 +35,7 @@
 body {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
   margin: 0;
@@ -210,17 +211,20 @@ button, select { cursor: pointer; }
 }
 
 .location-card {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
+  gap: 0 12px;
   top: 20px;
   left: max(24px, env(safe-area-inset-left));
+  max-width: min(360px, calc(100% - 48px));
   padding: 12px 17px 12px 12px;
   border-radius: 12px;
   pointer-events: none;
 }
 
 .airport-code {
+  position: relative;
   padding: 8px 7px;
   border-radius: 6px;
   background: #e9ebda;
@@ -228,21 +232,109 @@ button, select { cursor: pointer; }
   font: 700 11px var(--mono);
 }
 
+.airport-umbrella,
+.weather-card-bead { display: none; pointer-events: none; }
+
+.is-raining .airport-code { background: #dde9df; color: #365850; }
+.is-raining .airport-umbrella {
+  position: absolute;
+  display: block;
+  width: 34px;
+  bottom: calc(100% - 8px);
+  left: 50%;
+  transform: translateX(-50%) rotate(-12deg);
+  transform-origin: 50% 90%;
+  filter: drop-shadow(0 2px 1px #1b39242d);
+}
+
+.is-raining .weather-card-bead {
+  position: absolute;
+  display: block;
+  top: 24px;
+  right: -2px;
+  width: 4px;
+  height: 7px;
+  border-radius: 65% 75% 70% 70%;
+  background: #78a3a5;
+  box-shadow: inset 1px 1px #f7f6ecad, 1px 1px 2px #314e4d33;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .is-raining .airport-umbrella { animation: umbrella-open 550ms cubic-bezier(.2, .75, .2, 1) both; }
+  .is-raining .weather-card-bead { animation: airport-raindrop 7s ease-in infinite; }
+}
+
+@keyframes umbrella-open {
+  from { opacity: 0; transform: translate(-50%, 6px) rotate(-30deg) scale(.4, .75); }
+  70% { opacity: 1; transform: translate(-50%, -1px) rotate(-6deg) scale(1.04); }
+  to { opacity: 1; transform: translateX(-50%) rotate(-12deg); }
+}
+
+@keyframes airport-raindrop {
+  0%, 20% { opacity: 0; transform: scale(.6); }
+  26%, 65% { opacity: 1; transform: scale(1); }
+  75% { opacity: .9; transform: translateY(10px) scale(.95, 1.2); }
+  86%, 100% { opacity: 0; transform: translateY(45px) scale(.75, 1.15); }
+}
+
 .location-card h2 { font-size: 27px; }
 .location-name { display: inline-block; margin-top: 4px; color: var(--muted); font-size: 12px; }
+
+.weather-observation,
+.weather-forecast {
+  grid-column: 1 / -1;
+  margin-top: 9px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+}
+
+.weather-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.weather-heading strong { margin-inline-end: auto; color: var(--ink); font-weight: 700; }
+.weather-status { color: #76501e; }
+
 .weather-strip {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--line);
+  gap: 3px 7px;
+  margin-top: 5px;
   color: var(--ink);
   font: 600 11px var(--mono);
   pointer-events: auto;
   cursor: help;
 }
+
+.weather-values {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.2fr;
+  gap: 9px;
+  margin: 7px 0 0;
+}
+.weather-values dt { color: var(--muted); }
+.weather-values dd {
+  margin: 1px 0 0;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.weather-forecast { margin-top: 7px; }
+.weather-forecast p {
+  margin: 2px 0 0;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
 .flt-cat {
   padding: 1px 5px;
   border-radius: 4px;
@@ -549,6 +641,31 @@ button, select { cursor: pointer; }
 .scene-canvas { pointer-events: none; }
 .scene-overview { transform-origin: 0 0; }
 
+.leaflet-weather-pane {
+  z-index: 320;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.weather-effects,
+.weather-ground {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.weather-effects {
+  background:
+    radial-gradient(ellipse at 52% 51%, transparent 14%, rgb(15 30 53 / var(--weather-rain-veil, 0)) 100%),
+    radial-gradient(ellipse at 52% 51%,
+      rgba(var(--weather-haze), var(--weather-centre-haze)) 0 22%,
+      rgba(var(--weather-haze), var(--weather-edge-haze)) 100%);
+}
+
+.weather-effects[hidden],
+.weather-ground[hidden] { display: none; }
+
 .airport-label span {
   position: absolute;
   translate: -50% -50%;
@@ -747,6 +864,29 @@ button, select { cursor: pointer; }
   .camera, .panel { right: max(14px, env(safe-area-inset-right)); }
 }
 
+@media (max-width: 700px) {
+  .airfield {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+    align-items: start;
+  }
+  .location-card {
+    position: relative;
+    inset: auto;
+    grid-row: 1;
+    justify-self: start;
+    margin: 13px 14px 0 max(14px, env(safe-area-inset-left));
+  }
+  .panel {
+    position: relative;
+    inset: auto;
+    grid-row: 2;
+    justify-self: end;
+    margin: 8px max(14px, env(safe-area-inset-right)) 0 14px;
+    max-height: min(46dvh, calc(100% - 47px));
+  }
+}
+
 @media (max-width: 560px) {
   .masthead { min-height: calc(61px + env(safe-area-inset-top)); gap: 10px; }
   .brand { gap: 7px; margin-right: 0; }
@@ -761,11 +901,10 @@ button, select { cursor: pointer; }
   .readout strong { font-size: 12px; }
   .feed-count { font-size: 11px; }
   .dot { width: 7px; height: 7px; }
-  .location-card { top: 13px; gap: 9px; padding: 8px 11px 8px 8px; border-radius: 9px; max-width: calc(100% - 28px); }
+  .location-card { gap: 0 9px; padding: 8px 11px 8px 8px; border-radius: 9px; max-width: calc(100% - 28px); }
   .location-card h2 { font-size: 22px; }
   .location-name { margin-top: 2px; font-size: 12px; }
   .airport-code { font-size: 10px; }
-  .panel { top: 118px; max-height: calc(100% - 175px); max-height: min(46dvh, calc(100% - 175px)); }
   .camera { bottom: 26px; }
   .compass, .wind-indicator { bottom: 24px; }
   .follow-pill { bottom: 70px; }
@@ -788,7 +927,13 @@ button, select { cursor: pointer; }
 @media (max-width: 350px) {
   .masthead, .toolbar { padding-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right)); }
   .brand h1 { font-size: 30px; }
-  .chip { padding-inline: 4px; }
+  .toolbar { gap: 2px; padding-inline: max(6px, env(safe-area-inset-left)) max(6px, env(safe-area-inset-right)); }
+  .map-mode select { max-width: 92px; }
+  .lighting-mode select { max-width: 82px; }
+  .hud-controls, .chip { gap: 2px; }
+  .chip { padding-inline: 2px; }
+  .chip::before { width: 5px; height: 5px; }
+  .source-link { padding-inline: 1px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

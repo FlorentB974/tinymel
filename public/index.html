@@ -46,12 +46,41 @@
 
     <main class="airfield" aria-label="Live airport view">
       <div id="map" aria-label="Map of aircraft around Melbourne Airport"></div>
-      <section class="location-card" aria-labelledby="airport-name">
-        <span class="airport-code">YMML</span>
+      <section class="location-card" id="airport-card" aria-labelledby="airport-name">
+        <span class="weather-card-bead" aria-hidden="true"></span>
+        <span class="airport-code">
+          YMML
+          <svg class="airport-umbrella" viewBox="0 0 40 33" fill="none" aria-hidden="true" focusable="false">
+            <path class="umbrella-rain" d="m7 2-2 4m29-4-2 4m7 2-2 4" stroke="#6a9b9d" stroke-width="1.5" stroke-linecap="round" />
+            <path d="M20 5v22c0 4 6 4 6 0" stroke="#314539" stroke-width="2" stroke-linecap="round" />
+            <path d="M4 17C6 9 12 5 20 5s14 4 16 12c-3-2-6-2-8 0-3-2-5-2-8 0-3-2-5-2-8 0-3-2-5-2-8 0Z" fill="#f4cb66" stroke="#765222" stroke-width="1.3" stroke-linejoin="round" />
+            <path d="M12 17c1-6 4-11 8-12 4 1 7 6 8 12-3-2-5-2-8 0-3-2-5-2-8 0Z" fill="#e9ae51" />
+            <path d="M12 16c1-5 4-10 8-11 4 1 7 6 8 11" stroke="#a46c31" stroke-width=".8" />
+          </svg>
+        </span>
         <div>
           <h2 id="airport-name">Melbourne Airport</h2>
           <span class="location-name">Tullamarine, Victoria</span>
-          <div class="weather-strip" id="weather" hidden></div>
+        </div>
+        <div class="weather-observation" id="weather" aria-label="METAR observation" hidden>
+          <div class="weather-heading">
+            <strong>METAR</strong>
+            <time id="weather-observed-time" hidden></time>
+            <span class="weather-status" id="weather-metartag" hidden></span>
+          </div>
+          <div class="weather-strip" id="weather-summary" hidden></div>
+          <dl class="weather-values">
+            <div><dt>Visibility</dt><dd id="weather-visibility">Unknown</dd></div>
+            <div><dt>Cloud base</dt><dd id="weather-cloud-base">Unknown</dd></div>
+            <div><dt>Precipitation</dt><dd id="weather-precipitation">Unknown</dd></div>
+          </dl>
+        </div>
+        <div class="weather-forecast" id="weather-forecast" aria-label="TAF forecast" hidden>
+          <div class="weather-heading">
+            <strong>TAF forecast</strong>
+            <span id="weather-forecast-period"></span>
+          </div>
+          <p id="weather-forecast-conditions" hidden></p>
         </div>
       </section>
       <aside class="panel" id="panel" aria-labelledby="traffic-title" hidden>

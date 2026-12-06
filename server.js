@@ -9,6 +9,7 @@ import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { gzip as gzipCallback } from 'node:zlib';
+import { AIRPORT_WEATHER_PRODUCTS, fetchAirportWeather } from './public/weather-data.js';
 
 const gzip = promisify(gzipCallback);
 const ROOT = fileURLToPath(new URL('./public/', import.meta.url));
@@ -19,8 +20,7 @@ const RADIUS_NM = Number(process.env.RADIUS_NM ?? 15);
 // Upstreams: opendata.adsb.fi asks for <=1 req/s, api.adsb.lol allows ~500/day.
 // A server-side cache plus a >=2s floor keeps us polite with a 5s client poll.
 const CACHE_MS = Number(process.env.CACHE_MS ?? 2000);
-// METAR is revised about every 30 min and adsbdb routes barely change, so both
-// are cached hard and shared by every visitor.
+// Aviation reports and adsbdb routes are cached and shared by every visitor.
 const WEATHER_CACHE_MS = 300_000;
 const ROUTE_CACHE_MS = 1_800_000;
 const ROUTE_CACHE_MAX = 300;
@@ -157,49 +157,31 @@ export function createServer({
     return inflight;
   }
 
-  let weatherCache = { at: 0, payload: null, inflight: null };
+  const weatherCache = new Map([...AIRPORT_WEATHER_PRODUCTS.values()].map(({ name }) => [
+    name, { at: 0, payload: null, inflight: null },
+  ]));
 
-  async function fetchWeather() {
-    const res = await fetchImpl(`https://aviationweather.gov/api/data/metar?ids=${AIRPORT.icao}&format=json`, {
+  function getWeather(product) {
+    const entry = weatherCache.get(product.name);
+    if (entry.payload && Date.now() - entry.at < WEATHER_CACHE_MS) {
+      return Promise.resolve({ ...entry.payload, cached: true });
+    }
+    entry.inflight ??= fetchAirportWeather(AIRPORT.icao, product, fetchImpl, {
       headers: {
         Accept: 'application/json',
         'User-Agent': 'tinymel/0.1 (local airport viewer)',
       },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const list = await res.json();
-    const m = Array.isArray(list) ? list[0] : null;
-    if (!m) throw new Error('empty METAR response');
-    return {
-      icao: AIRPORT.icao,
-      raw: m.rawOb ?? '',
-      observedAt: m.reportTime ?? (typeof m.obsTime === 'number' ? new Date(m.obsTime * 1000).toISOString() : null),
-      tempC: typeof m.temp === 'number' ? m.temp : null,
-      windDir: m.wdir === 'VRB' ? 'VRB' : typeof m.wdir === 'number' ? m.wdir : null,
-      windKt: typeof m.wspd === 'number' ? m.wspd : null,
-      gustKt: typeof m.wgst === 'number' ? m.wgst : null,
-      qnh: typeof m.altim === 'number' ? Math.round(m.altim) : null,
-      flightCategory: m.fltCat ?? '',
-      generated: Date.now(),
-    };
-  }
-
-  function getWeather() {
-    const now = Date.now();
-    if (weatherCache.payload && now - weatherCache.at < WEATHER_CACHE_MS) {
-      return Promise.resolve({ ...weatherCache.payload, cached: true });
-    }
-    weatherCache.inflight ??= fetchWeather()
+      signal: AbortSignal.timeout(5000),
+    })
       .then((payload) => {
-        weatherCache = { at: Date.now(), payload, inflight: null };
+        entry.at = Date.now();
+        entry.payload = payload;
         return payload;
       })
-      .catch((err) => {
-        weatherCache.inflight = null;
-        throw err;
+      .finally(() => {
+        entry.inflight = null;
       });
-    return weatherCache.inflight;
+    return entry.inflight;
   }
 
   const routeCache = new Map();
@@ -381,13 +363,15 @@ export function createServer({
       }
     }
 
-    if (url.pathname === '/api/weather') {
+    const weatherProduct = AIRPORT_WEATHER_PRODUCTS.get(url.pathname);
+    if (weatherProduct) {
       try {
-        const payload = await getWeather();
+        const payload = await getWeather(weatherProduct);
         return send(res, 200, payload, { 'Cache-Control': 'no-store' }, headOnly);
       } catch (err) {
-        if (weatherCache.payload) {
-          return send(res, 200, { ...weatherCache.payload, stale: true }, { 'Cache-Control': 'no-store' }, headOnly);
+        const { payload } = weatherCache.get(weatherProduct.name);
+        if (payload) {
+          return send(res, 200, { ...payload, stale: true }, { 'Cache-Control': 'no-store' }, headOnly);
         }
         return send(res, 502, { error: err.message }, {}, headOnly);
       }
@@ -415,7 +399,7 @@ export function createServer({
           ...AIRPORT,
           radiusNm,
           sources: SOURCES.map((s) => s.name),
-          features: ['weather', 'route'],
+          features: ['weather', 'route', 'forecast'],
         },
         {},
         headOnly,
