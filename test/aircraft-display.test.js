@@ -76,6 +76,7 @@ test('aircraft stay visible through scene loading and use the correct stand dire
 
   try {
     await page.goto(site, { waitUntil: 'domcontentloaded' });
+    await page.selectOption('#lighting', 'day');
     await checkAircraft(page, aircraft[0], null);
   } finally {
     releaseScene();

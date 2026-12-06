@@ -593,6 +593,7 @@ button, select { cursor: pointer; }
   color: var(--band);
 }
 .ac.is-vehicle { --visual-size: clamp(15px, calc(var(--aircraft-metres) * var(--metre-size)), 40px); }
+.ac.is-helicopter { --visual-size: clamp(36px, calc(var(--aircraft-metres) * var(--metre-size)), 330px); }
 .ac-body {
   position: relative;
   width: 100%;

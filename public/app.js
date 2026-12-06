@@ -469,15 +469,15 @@ function updateAltitudeVisuals(p) {
   const d = p.data;
   if (basemapKey === 'illustrated' && !isGround(d) && (d.alt ?? 0) > 0) {
     const liftFactor = Math.min(1, Math.log1p(d.alt / 450) / Math.log1p(25000 / 450));
-    const maxLift = Math.max(14, Math.min(44, 18 + (map.getZoom() - 12) * 4));
+    const maxLift = Math.max(11, Math.min(27, 13 + (map.getZoom() - 12) * 2.2));
     const liftPx = liftFactor * maxLift;
-    const liftScale = 1 + liftFactor * 0.08;
+    const liftScale = 1 + liftFactor * 0.04;
     const shadowScale = Math.max(0.58, 1 - liftFactor * 0.34);
-    const shadowOpacity = Math.max(0.28, 0.72 - liftFactor * 0.36);
+    const shadowOpacity = Math.max(0.19, 0.46 - liftFactor * 0.23);
     p.el.style.setProperty('--lift', `${liftPx.toFixed(1)}px`);
     p.el.style.setProperty('--lift-scale', liftScale.toFixed(3));
-    p.el.style.setProperty('--shadow-x', `${(liftPx * 0.42).toFixed(1)}px`);
-    p.el.style.setProperty('--shadow-y', `${(liftPx * 0.24).toFixed(1)}px`);
+    p.el.style.setProperty('--shadow-x', `${(liftPx * 0.28).toFixed(1)}px`);
+    p.el.style.setProperty('--shadow-y', `${(liftPx * 0.16).toFixed(1)}px`);
     p.el.style.setProperty('--shadow-scale', shadowScale.toFixed(3));
     p.el.style.setProperty('--shadow-opacity', shadowOpacity.toFixed(2));
     p.el.classList.add('is-airborne');
@@ -496,15 +496,18 @@ function drawPlane(p) {
   const bearing = heading === null ? null : wrap360(Math.round(heading / step) * step);
   const theme = basemapKey === 'illustrated' ? resolvedLighting() : 'day';
   const airborne = basemapKey === 'illustrated' && !isGround(p.data) && (p.data.alt ?? 0) > 0;
+  const helicopter = p.art.family === 'heli';
   const gearDown = !airborne || (p.data.alt ?? 0) < 1500;
-  const climb = !airborne || p.data.vs == null ? 0 : Math.max(-8, Math.min(8, Math.round(p.data.vs / 250) * 1.5));
+  const climb = !airborne || helicopter || p.data.vs == null ? 0 : Math.max(-4, Math.min(4, Math.round(p.data.vs / 300)));
   const landingLight = theme !== 'day' && (isGround(p.data) ? (p.data.gs ?? 0) > 2 : (p.data.alt ?? 9999) < 5000);
   const key = `${basemapKey}/${theme}/${detail}/${bearing}/${airborne}/${gearDown}/${climb}/${landingLight}`;
   if (p.viewKey === key) return;
   p.viewKey = key;
   if (bearing === null) {
-    // The head-on view shows the aircraft without implying a map bearing.
-    renderAircraft(p.canvas, p.art, { heading: 180, pitch: 0, detail, theme, airborne, gearDown, climb, landingLight });
+    // Use a fixed portrait for unknown bearings. Rotorcraft need an oblique
+    // portrait so that the main rotor and tail boom remain recognizable.
+    const portrait = helicopter ? { heading: 218, pitch: .72 } : { heading: 180, pitch: 0 };
+    renderAircraft(p.canvas, p.art, { ...portrait, detail, theme, airborne, gearDown, climb, landingLight });
     return;
   }
   const camera = basemapKey === 'illustrated' ? miniatureAircraftCamera(bearing) : { heading: bearing, pitch: 1 };
@@ -693,8 +696,9 @@ function paint(p) {
   if (p.art !== art) {
     p.art = art;
     p.viewKey = '';
-    p.el.style.setProperty('--aircraft-metres', art.metres);
+    p.el.style.setProperty('--aircraft-metres', art.canvasMetres ?? art.metres);
     p.el.classList.toggle('is-vehicle', art.family === 'vehicle');
+    p.el.classList.toggle('is-helicopter', art.family === 'heli');
   }
   updateAltitudeVisuals(p);
   drawPlane(p);
