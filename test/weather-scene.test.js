@@ -75,7 +75,6 @@ async function weatherPage(t, { viewport = { width: 1440, height: 980 }, useCloc
   page.on('pageerror', (error) => errors.push(error.message));
 
   let report = observation;
-  let aircraftDown = false;
   let releaseForecast;
   const forecastResponse = new Promise((resolve) => { releaseForecast = resolve; });
   t.after(releaseForecast);
@@ -88,7 +87,6 @@ async function weatherPage(t, { viewport = { width: 1440, height: 980 }, useCloc
     if (url.origin !== origin) return route.abort();
     if (url.pathname === '/api/meta') return route.fulfill({ json: { icao: 'YMML', features: ['weather', 'forecast'] } });
     if (url.pathname === '/api/aircraft') {
-      if (aircraftDown) return route.fulfill({ status: 503, json: { error: 'Fixture flight feed offline' } });
       const aircraft = [{ hex: '7c7c03', flight: 'JST971', type: 'A320', lat: -37.675669, lon: 144.846706, ground: true, alt: 0, gs: 0 }];
       return route.fulfill({ json: { source: 'fixture', aircraft } });
     }
@@ -101,9 +99,8 @@ async function weatherPage(t, { viewport = { width: 1440, height: 980 }, useCloc
     return route.fulfill({ path: fileURLToPath(file) });
   });
 
-  const refreshWith = async (nextReport, { failAircraft = false } = {}) => {
+  const refreshWith = async (nextReport) => {
     report = nextReport;
-    aircraftDown = failAircraft;
     const weatherResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/weather');
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await (await weatherResponse).finished();
@@ -111,14 +108,14 @@ async function weatherPage(t, { viewport = { width: 1440, height: 980 }, useCloc
   return { page, errors, releaseForecast, refreshWith };
 }
 
-async function runoffStyles(element) {
-  return element.evaluate((target) => ['::before', '::after'].map((pseudo) => {
-    const { content, pointerEvents, animationName } = getComputedStyle(target, pseudo);
-    return { draws: content !== 'none' && content !== 'normal', pointerEvents, animationName };
-  }));
+function controlDecoration(control) {
+  return [null, '::before', '::after'].map((pseudo) => {
+    const { backgroundImage, content } = getComputedStyle(control, pseudo);
+    return { backgroundImage, content };
+  });
 }
 
-test('only fresh METAR precipitation wets the miniature and map UI', { timeout: 30000 }, async (t) => {
+test('only fresh METAR rain wets the miniature and map controls stay plain and interactive', { timeout: 30000 }, async (t) => {
   const { page, errors, releaseForecast, refreshWith } = await weatherPage(t);
   await page.goto(origin, { waitUntil: 'domcontentloaded' });
   const scenery = page.locator('.scene-overview');
@@ -133,8 +130,8 @@ test('only fresh METAR precipitation wets the miniature and map UI', { timeout: 
 
   await page.selectOption('#lighting', 'day');
   const atmosphere = page.locator('.weather-effects');
-  const rainUmbrella = page.locator('.airfield.is-raining .airport-umbrella');
-  const airfield = page.locator('.airfield.is-raining');
+  const rainUmbrella = page.locator('#airport-card .airport-umbrella');
+  const camera = page.locator('.camera');
   await atmosphere.waitFor({ state: 'visible' });
   const unknownEffects = page.locator('#map[data-weather-precipitation="unknown"][data-weather-pavement="unknown"]');
   await unknownEffects.waitFor({ state: 'visible' });
@@ -146,10 +143,10 @@ test('only fresh METAR precipitation wets the miniature and map UI', { timeout: 
   assert.match(await page.locator('#weather-forecast-period').textContent(), /15:00|3:00/i);
   assert.match(await page.locator('#weather-precipitation').textContent(), /\bunknown\b/i);
   assert.equal(await unknownEffects.count(), 1);
-  assert.equal(await airfield.count(), 0);
-  assert.ok((await runoffStyles(page.locator('.camera'))).every(({ draws }) => !draws));
+  assert.equal(await rainUmbrella.isVisible(), false);
   assert.equal(await atmosphere.evaluate(centreInk), dryInk, 'forecast rain must leave the centre of the atmosphere untouched');
   const dryLuminance = await scenery.evaluate(sceneryLuminance);
+  const dryCamera = await camera.evaluate(controlDecoration);
 
   await refreshWith(wetObservation);
   await page.locator('#map[data-weather-precipitation="rain"][data-weather-pavement="wet"]').waitFor({ state: 'visible' });
@@ -159,6 +156,7 @@ test('only fresh METAR precipitation wets the miniature and map UI', { timeout: 
   const rainInk = await atmosphere.evaluate(centreInk);
   assert.ok(wetLuminance < dryLuminance, `wet pavement should darken the airport (${wetLuminance} vs ${dryLuminance})`);
   assert.ok(rainInk > dryInk, 'reported rain should paint raindrops across the miniature');
+  assert.deepEqual(await camera.evaluate(controlDecoration), dryCamera, 'rain should not decorate the camera controls');
 
   // The reduced-motion setting keeps the observed ambiance but freezes moving effects.
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -173,22 +171,6 @@ test('only fresh METAR precipitation wets the miniature and map UI', { timeout: 
   await popup.getByRole('button', { name: 'Follow', exact: true }).click();
   await page.locator('#follow-pill').waitFor({ state: 'visible' });
 
-  await refreshWith(wetObservation, { failAircraft: true });
-  await page.locator('#banner').waitFor({ state: 'visible' });
-  const surfaces = [
-    '#airport-card', '#panel', '#follow-pill', '#banner', '.compass', '.wind-indicator',
-    '.camera', '.leaflet-control-attribution', '.leaflet-popup-content-wrapper',
-  ];
-  for (const selector of surfaces) {
-    const effects = await runoffStyles(page.locator(selector));
-    assert.ok(effects.every(({ draws, pointerEvents, animationName }) => draws && pointerEvents === 'none' && animationName === 'none'),
-      `${selector} should have static, pointer-transparent runoff in reduced motion`);
-  }
-
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  const activeRunoff = await runoffStyles(page.locator('.camera'));
-  assert.ok(activeRunoff.some(({ animationName }) => animationName === 'rain-runoff'));
-  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.locator('#stop-follow').click();
   await page.locator('#follow-pill').waitFor({ state: 'hidden' });
   const mapScale = await page.locator('#map').evaluate((map) => map.style.getPropertyValue('--metre-size'));
@@ -199,8 +181,7 @@ test('only fresh METAR precipitation wets the miniature and map UI', { timeout: 
   await unknownEffects.waitFor({ state: 'visible' });
   assert.match(await page.locator('#weather-metartag').textContent(), /\bstale\b/i);
   assert.match(await location.textContent(), /\brain\b/i);
-  assert.equal(await airfield.count(), 0);
-  assert.ok((await runoffStyles(page.locator('.camera'))).every(({ draws }) => !draws));
+  assert.equal(await rainUmbrella.isVisible(), false);
 
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
@@ -235,7 +216,7 @@ test('lightning needs fresh observed thunder and enabled motion', { timeout: 300
   await refreshWith(thunderObservation);
   await page.locator('.weather-effects[data-lightning="armed"]').waitFor({ state: 'visible' });
   assert.match(await page.locator('#weather-summary').textContent(), /thunderstorm/i);
-  assert.equal(await page.locator('.airfield.is-raining').count(), 0, 'bare TS should leave the map UI dry');
+  assert.equal(await page.locator('#airport-card .airport-umbrella').isVisible(), false, 'bare TS should leave the umbrella closed');
   await page.clock.runFor(1640);
   assert.equal(await atmosphere.getAttribute('data-lightning'), 'strike');
 
