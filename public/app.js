@@ -232,8 +232,9 @@ const sceneLabels = L.layerGroup();
 
 function updateSceneWeather() {
   const report = currentWeather();
+  const expiresAt = report ? Date.parse(report.observedAt) + METAR_MAX_AGE_MS : null;
   scenery?.setPavement(weatherPavement(report));
-  weatherEffects.update(report, resolvedLighting(), basemapKey === 'illustrated');
+  weatherEffects.update(report, resolvedLighting(), basemapKey === 'illustrated', expiresAt);
 }
 
 function applyLighting() {
@@ -1060,7 +1061,7 @@ function renderWeather() {
   if (!state.weatherAttempted) return;
   const live = currentWeather();
   const precipitation = live?.precipitation;
-  $('airport-card').classList.toggle('is-raining', precipitation?.state === 'reported' && precipitation.kind === 'rain');
+  $('airfield').classList.toggle('is-raining', precipitation?.state === 'reported' && precipitation.kind === 'rain');
   const report = state.weather;
   const summary = formatMetarSummary(report);
   const time = $('weather-observed-time');
@@ -1078,7 +1079,8 @@ function renderWeather() {
   const catClass = ['VFR', 'MVFR', 'IFR', 'LIFR'].includes(summary?.fltCat) ? `is-${summary.fltCat.toLowerCase()}` : '';
   const parts = [
     summary?.fltCat ? `<span class="flt-cat ${catClass}">${esc(summary.fltCat)}</span>` : '',
-    ...[summary?.temp, summary?.wind, summary?.qnh, summary?.runways].filter(Boolean).map((item) => `<span>${esc(item)}</span>`),
+    ...[summary?.temp, summary?.wind, summary?.qnh, summary?.runways, precipitation?.thunder && 'Thunderstorm']
+      .filter(Boolean).map((item) => `<span>${esc(item)}</span>`),
   ].filter(Boolean);
   strip.innerHTML = parts.join('');
   strip.title = report?.raw || '';

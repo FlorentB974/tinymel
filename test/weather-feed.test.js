@@ -40,8 +40,11 @@ test('METAR keeps unavailable weather distinct from explicit clear, vicinity and
   assert.equal(raw('9999 SCT012').precipitation.state, 'unknown');
   assert.equal(raw('CAVOK').precipitation.state, 'none');
   assert.equal(raw('9999 VCSH SCT012').precipitation.state, 'none');
+  assert.equal(raw('9999 VCTS SCT012').precipitation.thunder, false);
   assert.equal(raw('9999 BLSN SCT012').precipitation.state, 'none');
-  assert.equal(raw('9999 TS SCT012').precipitation.thunder, true);
+  assert.deepEqual(raw('9999 TS SCT012').precipitation, {
+    state: 'none', kind: null, intensity: null, thunder: true,
+  });
   assert.equal(raw('9999 SCT012 RERA TEMPO 3000 RA').precipitation.state, 'unknown');
   assert.deepEqual(raw('0800 +TSRA SCT003 BKN010').precipitation, {
     state: 'reported', kind: 'rain', intensity: 'heavy', thunder: true,

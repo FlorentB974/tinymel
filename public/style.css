@@ -232,11 +232,10 @@ button, select { cursor: pointer; }
   font: 700 11px var(--mono);
 }
 
-.airport-umbrella,
-.weather-card-bead { display: none; pointer-events: none; }
+.airport-umbrella { display: none; pointer-events: none; }
 
-.is-raining .airport-code { background: #dde9df; color: #365850; }
-.is-raining .airport-umbrella {
+.airfield.is-raining .airport-code { background: #dde9df; color: #365850; }
+.airfield.is-raining .airport-umbrella {
   position: absolute;
   display: block;
   width: 34px;
@@ -247,21 +246,61 @@ button, select { cursor: pointer; }
   filter: drop-shadow(0 2px 1px #1b39242d);
 }
 
-.is-raining .weather-card-bead {
+.airfield.is-raining {
+  --runoff-bead: radial-gradient(ellipse at 44% 34%, #f0ffff 6%, #a3cdd2 24%, #6ba2ad 47%, #426d7b 62%, transparent 75%);
+  --runoff-pin: radial-gradient(ellipse, #b0d8d8 12%, #609da7 43%, transparent 75%);
+}
+
+.airfield.is-raining :is(.rain-surface, .leaflet-popup-content-wrapper, .leaflet-control-attribution) {
+  background-image: var(--runoff-pin), var(--runoff-pin), linear-gradient(#8eb3b738, transparent);
+  background-repeat: no-repeat;
+  background-size: 9px 4px, 6px 3px, 100% 7px;
+  background-position: left 12px top 1px, right 12px top 1px, top;
+}
+
+.airfield.is-raining .leaflet-popup-content-wrapper { position: relative; }
+
+.airfield.is-raining :is(.location-card, .panel, .leaflet-popup-content-wrapper) {
+  --runoff-size: 7px;
+  --runoff-inset: 8px;
+  --runoff-duration: 6.7s;
+}
+.airfield.is-raining .panel { --runoff-duration: 7.4s; --runoff-offset: -3.4s; }
+.airfield.is-raining .camera { --runoff-duration: 5.5s; --runoff-offset: -2.6s; }
+.airfield.is-raining .leaflet-control-attribution { --runoff-size: 3px; --runoff-inset: 0px; --runoff-duration: 4s; }
+
+.airfield.is-raining :is(.rain-surface, .leaflet-popup-content-wrapper, .leaflet-control-attribution)::before,
+.airfield.is-raining :is(.rain-surface, .leaflet-popup-content-wrapper, .leaflet-control-attribution)::after {
+  --bead-size: var(--runoff-size, 5px);
+  content: "";
   position: absolute;
-  display: block;
-  top: 24px;
-  right: -2px;
-  width: 4px;
-  height: 7px;
-  border-radius: 65% 75% 70% 70%;
-  background: #78a3a5;
-  box-shadow: inset 1px 1px #f7f6ecad, 1px 1px 2px #314e4d33;
+  z-index: 3;
+  inset-block: var(--runoff-inset, 5px);
+  width: var(--bead-size);
+  pointer-events: none;
+  background-image: var(--runoff-bead), linear-gradient(transparent, #629aa37a), var(--runoff-pin);
+  background-repeat: no-repeat;
+  background-size: 100% calc(var(--bead-size) * 1.55), 1px calc(var(--bead-size) * 1.9), 55% var(--bead-size);
+  background-position: center 23%, center calc(23% - 4px), left top;
+  animation: var(--runoff-animation, none) var(--runoff-duration, 4.8s) var(--runoff-offset, -1s) linear infinite;
+}
+
+.airfield.is-raining :is(.rain-surface, .leaflet-popup-content-wrapper, .leaflet-control-attribution)::before {
+  left: 0;
+}
+.airfield.is-raining :is(.rain-surface, .leaflet-popup-content-wrapper, .leaflet-control-attribution)::after {
+  right: 0;
+  background-position: center 54%, center calc(54% - 4px), right top;
+  animation-delay: calc(var(--runoff-offset, -1s) - 2.1s);
+}
+
+.airfield.is-raining :is(.ac .tag, .airport-label .runway-label) {
+  box-shadow: inset 0 1px #a2c9cb;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .is-raining .airport-umbrella { animation: umbrella-open 550ms cubic-bezier(.2, .75, .2, 1) both; }
-  .is-raining .weather-card-bead { animation: airport-raindrop 7s ease-in infinite; }
+  .airfield.is-raining { --runoff-animation: rain-runoff; }
+  .airfield.is-raining .airport-umbrella { animation: umbrella-open 550ms cubic-bezier(.2, .75, .2, 1) both; }
 }
 
 @keyframes umbrella-open {
@@ -270,11 +309,13 @@ button, select { cursor: pointer; }
   to { opacity: 1; transform: translateX(-50%) rotate(-12deg); }
 }
 
-@keyframes airport-raindrop {
-  0%, 20% { opacity: 0; transform: scale(.6); }
-  26%, 65% { opacity: 1; transform: scale(1); }
-  75% { opacity: .9; transform: translateY(10px) scale(.95, 1.2); }
-  86%, 100% { opacity: 0; transform: translateY(45px) scale(.75, 1.15); }
+@keyframes rain-runoff {
+  0% { opacity: .15; background-position: center 0%, center -4px, center top; }
+  20%, 34% { opacity: 1; background-position: center 8%, center calc(8% - 4px), center top; }
+  54% { background-position: center 25%, center calc(25% - 4px), center top; }
+  72% { background-position: center 52%, center calc(52% - 4px), center top; }
+  92% { opacity: .9; background-position: center 96%, center calc(96% - 4px), center top; }
+  100% { opacity: 0; background-position: center 100%, center calc(100% - 4px), center top; }
 }
 
 .location-card h2 { font-size: 27px; }

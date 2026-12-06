@@ -44,10 +44,9 @@
       </button>
     </header>
 
-    <main class="airfield" aria-label="Live airport view">
+    <main class="airfield" id="airfield" aria-label="Live airport view">
       <div id="map" aria-label="Map of aircraft around Melbourne Airport"></div>
-      <section class="location-card" id="airport-card" aria-labelledby="airport-name">
-        <span class="weather-card-bead" aria-hidden="true"></span>
+      <section class="location-card rain-surface" id="airport-card" aria-labelledby="airport-name">
         <span class="airport-code">
           YMML
           <svg class="airport-umbrella" viewBox="0 0 40 33" fill="none" aria-hidden="true" focusable="false">
@@ -83,7 +82,7 @@
           <p id="weather-forecast-conditions" hidden></p>
         </div>
       </section>
-      <aside class="panel" id="panel" aria-labelledby="traffic-title" hidden>
+      <aside class="panel rain-surface" id="panel" aria-labelledby="traffic-title" hidden>
         <div class="panel-head">
           <h2 id="traffic-title">Traffic</h2>
           <small id="panel-sub"></small>
@@ -109,20 +108,20 @@
         </div>
         <ol id="traffic-list"></ol>
       </aside>
-      <div class="banner" id="banner" role="status" hidden></div>
-      <div class="follow-pill" id="follow-pill" hidden role="status">
+      <div class="banner rain-surface" id="banner" role="status" hidden></div>
+      <div class="follow-pill rain-surface" id="follow-pill" hidden role="status">
         <span id="follow-label"></span>
         <button type="button" id="stop-follow" aria-label="Stop following">Stop</button>
       </div>
-      <div class="compass" aria-hidden="true">
+      <div class="compass rain-surface" aria-hidden="true">
         <span>N</span>
         <svg viewBox="0 0 24 24"><path d="m12 3 5 17-5-3-5 3z"/></svg>
       </div>
-      <div class="wind-indicator" id="wind-indicator" hidden aria-label="Surface wind">
+      <div class="wind-indicator rain-surface" id="wind-indicator" hidden aria-label="Surface wind">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15m0 0-5-5m5 5 5-5"/></svg>
         <span id="wind-speed"></span>
       </div>
-      <div class="camera" role="group" aria-label="Map navigation">
+      <div class="camera rain-surface" role="group" aria-label="Map navigation">
         <button id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
         </button>

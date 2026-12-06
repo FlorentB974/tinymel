@@ -1,5 +1,6 @@
 import { miniatureHeading, pixelsPerMetre } from './airport-scene.js';
 import { createCloudRenderer } from './weather-clouds.js';
+import { createLightning, lightningPosition, paintLightning, scatterLightning } from './weather-lightning.js';
 import { createPrecipitationRenderer, projectRainLights, rainLightLocations } from './weather-rain.js';
 
 const TAU = Math.PI * 2;
@@ -44,6 +45,7 @@ function sceneConditions(report) {
   const obscured = layers.some(({ cover }) => cover === 'VV');
   const lowVisibility = Number.isFinite(visibility) ? clamp((8000 - visibility) / 8000, 0, 1) : 0;
   const rain = report?.precipitation;
+  const thunder = rain?.thunder === true;
   const level = rain?.state === 'reported' ? LEVELS[rain.intensity] ?? 2 : 0;
   const kind = rain?.state === 'reported' ? rain.kind ?? 'unknown' : rain?.state ?? 'unknown';
   const speed = Number.isFinite(report?.windKt) ? Math.max(0, report.windKt) : null;
@@ -52,7 +54,7 @@ function sceneConditions(report) {
   const wind = { speed, gust, direction, variable: report?.windDir === 'VRB' };
   const mist = Math.max(lowVisibility ** 1.4 * .76, obscured ? .48 : 0);
   const haze = Math.max(mist, cover * (.016 + lowCloud * .035));
-  return { cover, lowCloud, mist, haze, kind, level, wind };
+  return { cover, lowCloud, mist, haze, kind, level, wind, thunder };
 }
 
 export function weatherPavement(report) {
@@ -239,6 +241,7 @@ export function createWeatherEffects(map) {
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const drawClouds = createCloudRenderer();
   const precipitation = createPrecipitationRenderer();
+  const lightning = createLightning();
   const mistSprites = new Map();
   let theme = 'day';
   let weather = sceneConditions(null);
@@ -251,6 +254,7 @@ export function createWeatherEffects(map) {
   let hasClouds = false;
   let hasMist = false;
   let hasPrecipitation = false;
+  let thunderUntil = null;
   let rainLocations = [];
   let impactPoints = [];
   let lightLocations = [];
@@ -272,6 +276,8 @@ export function createWeatherEffects(map) {
   }
 
   function drawAir() {
+    const flash = lightning(elapsed, weather.thunder && Date.now() < thunderUntil && !motion.matches && !document.hidden);
+    if (atmosphere.dataset.lightning !== flash.phase) atmosphere.dataset.lightning = flash.phase;
     if (atmosphere.hidden || !ctx || !width || !height) return;
     ctx.clearRect(0, 0, width, height);
     const palette = AIR[theme];
@@ -280,8 +286,14 @@ export function createWeatherEffects(map) {
       drawMist(ctx, width, height, elapsed, weather, mistSprites.get(theme));
     }
     if (weather.kind === 'rain') precipitation.glow(ctx, rainLights, weather.level, palette);
-    if (hasClouds) drawClouds(ctx, width, height, elapsed, weather, weather.kind === 'rain' ? palette.storm : palette.cloud);
+    const strike = flash.light ? lightningPosition(width, height, flash) : null;
+    if (strike) scatterLightning(ctx, strike, flash.light);
+    if (hasClouds) {
+      const cloud = weather.cover ? weather : { ...weather, cover: 1 };
+      drawClouds(ctx, width, height, elapsed, cloud, weather.thunder || weather.kind === 'rain' ? palette.storm : palette.cloud);
+    }
     if (hasPrecipitation) precipitation.draw(ctx, width, height, elapsed, weather, palette, rainLights);
+    if (strike) paintLightning(ctx, strike, flash);
   }
 
   function animate(now) {
@@ -354,11 +366,12 @@ export function createWeatherEffects(map) {
       position();
     },
 
-    update(report, nextTheme, visible) {
+    update(report, nextTheme, visible, expiresAt) {
       const next = visible ? sceneConditions(report) : sceneConditions(null);
       theme = nextTheme;
       weather = next;
-      hasClouds = Boolean(next.cover);
+      thunderUntil = next.thunder ? expiresAt : null;
+      hasClouds = Boolean(next.cover || next.thunder);
       hasMist = next.mist > .17;
       hasPrecipitation = next.level > 0 && ['rain', 'snow', 'ice'].includes(next.kind);
       windVisible = next.wind.speed !== null && (next.wind.speed === 0 || next.wind.variable || next.wind.direction !== null);
