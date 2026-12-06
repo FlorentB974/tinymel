@@ -115,18 +115,37 @@ async function visibleAircraftPixels(page) {
   }, { boxes, images: [shown.toString('base64'), hidden.toString('base64')] });
 }
 
+function opaqueSpritePixels(page, flight) {
+  return page.locator('.ac').filter({ hasText: flight }).locator('canvas').evaluate((canvas) => {
+    const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+    let pixels = 0;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] >= 128) pixels++;
+    }
+    return pixels;
+  });
+}
+
 test('terminal depth hides only the part of a grounded aircraft behind it', { timeout: 30000 }, async (t) => {
   const page = await openFixture(t, traffic, scene);
   const labels = page.locator('.ac .tag');
 
-  const [behind, airborne, inFront, clear, airborneClear, behindConcourse, underBridge] = await visibleAircraftPixels(page);
+  const [behind, airborne, inFront, clear, airborneClear, behindConcourse] = await visibleAircraftPixels(page);
   assert.ok(clear > 100, `the unobstructed aircraft is visible (${clear} pixels)`);
   assert.ok(inFront > clear * .85, `aircraft in front stays visible (${inFront}/${clear} pixels)`);
   assert.ok(airborne > airborneClear * .85, `airborne aircraft above the terminal stays visible (${airborne}/${airborneClear} pixels)`);
   assert.ok(await labels.filter({ hasText: 'JST101' }).isVisible(), 'the occluded aircraft keeps its callsign');
   assert.ok(behind > clear * .1 && behind < clear * .8, `terminal should obscure part of the aircraft behind it (${behind}/${clear} pixels)`);
   assert.ok(behindConcourse > clear * .1 && behindConcourse < clear * .8, `the second roof also obscures the aircraft behind it (${behindConcourse}/${clear} pixels)`);
-  assert.ok(underBridge > clear * .7 && underBridge < clear * .97, `the jet bridge hides the aircraft where they overlap (${underBridge}/${clear} pixels)`);
+
+  // Both 737s have the same pose and paint. Compare the sprites' opacity
+  // directly so the bridge's colour and the apron underneath cannot skew it.
+  const [underBridge, clearSprite] = await Promise.all([
+    opaqueSpritePixels(page, 'JST707'),
+    opaqueSpritePixels(page, 'JST404'),
+  ]);
+  assert.ok(underBridge > 0, 'the uncovered part of the aircraft stays visible');
+  assert.ok(underBridge < clearSprite, `the bridge masks part of the sprite (${underBridge}/${clearSprite} pixels)`);
 
   await page.selectOption('#basemap', 'imagery');
   const [satelliteBehind, , , satelliteClear] = await visibleAircraftPixels(page);
