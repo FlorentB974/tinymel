@@ -596,7 +596,7 @@ button, select { cursor: pointer; }
   position: relative;
   width: 100%;
   height: 100%;
-  transform: translateY(calc(-1 * var(--lift, 0px))) scale(var(--lift-scale, 1));
+  transform: translate(var(--parking-x, 0px), calc(var(--parking-y, 0px) - var(--lift, 0px))) scale(var(--lift-scale, 1));
   transform-origin: center center;
 }
 .ac-shadow {

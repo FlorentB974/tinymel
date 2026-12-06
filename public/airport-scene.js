@@ -585,7 +585,7 @@ function makeOcclusionIndex(L, scene, points) {
     if (ring.length < 3 || top <= bottom) return;
     const base = L.bounds(ring);
     const bounds = L.bounds([base.min.x, base.min.y - top], [base.max.x, base.max.y - bottom]);
-    const entry = { ring, top, bottom, bounds, depth: base.max.y };
+    const entry = { ring, top, bottom, base, bounds, depth: base.max.y };
     visit(bounds, (key) => {
       if (!grid.has(key)) grid.set(key, []);
       grid.get(key).push(entry);
@@ -602,15 +602,19 @@ function makeOcclusionIndex(L, scene, points) {
     index(stripOutline(points(coords), BRIDGE_UNDER_WIDTH), BRIDGE_RISE, BRIDGE_UNDER_RISE);
   }
 
-  return (anchor, width) => {
-    const half = width / 2;
-    const bounds = L.bounds(anchor.subtract([half, half]), anchor.add([half, half]));
+  function nearby(bounds) {
     const candidates = new Set();
     visit(bounds, (key) => {
       for (const entry of grid.get(key) ?? []) candidates.add(entry);
     });
+    return candidates;
+  }
+
+  function mask(anchor, width) {
+    const half = width / 2;
+    const bounds = L.bounds(anchor.subtract([half, half]), anchor.add([half, half]));
     let path = null;
-    for (const entry of candidates) {
+    for (const entry of nearby(bounds)) {
       if (entry.depth <= anchor.y || !bounds.intersects(entry.bounds)) continue;
       const front = foregroundRing(entry.ring, anchor.y);
       if (front.length < 3) continue;
@@ -628,7 +632,25 @@ function makeOcclusionIndex(L, scene, points) {
       }
     }
     return path && { path, x: bounds.min.x, y: bounds.min.y, width };
-  };
+  }
+
+  function parkingFootprints(anchor, radius) {
+    const span = radius * METRE;
+    const bounds = L.bounds(anchor.subtract([span, span]), anchor.add([span, span]));
+    const footprints = [];
+    for (const entry of nearby(bounds)) {
+      if (entry.bottom || !bounds.intersects(entry.base)) continue;
+      footprints.push(entry.ring.map(([x, y]) => {
+        // Undo the miniature rotation and tilt to get east and north metres.
+        const screenX = (x - anchor.x) / METRE;
+        const screenNorth = (anchor.y - y) / (METRE * PITCH_SCALE);
+        return [screenX * COS + screenNorth * SIN, -screenX * SIN + screenNorth * COS];
+      }));
+    }
+    return footprints;
+  }
+
+  return { mask, parkingFootprints };
 }
 
 export function makeAirportScene(L, airport, scene, crs, { initialTheme = 'day', loadDetail } = {}) {
@@ -767,7 +789,11 @@ export function makeAirportScene(L, airport, scene, crs, { initialTheme = 'day',
   const SceneRenderer = L.Renderer.extend({
     aircraftOcclusion(markerPoint, zoom, pixelWidth) {
       const scale = crs.scale(zoom) / crs.scale(DRAWING_ZOOM);
-      return occlusion(markerPoint.divideBy(scale).subtract(origin), pixelWidth / scale);
+      return occlusion.mask(markerPoint.divideBy(scale).subtract(origin), pixelWidth / scale);
+    },
+
+    parkingFootprints(coords, radius) {
+      return occlusion.parkingFootprints(projected(coords).subtract(origin), radius);
     },
 
     _initContainer() {

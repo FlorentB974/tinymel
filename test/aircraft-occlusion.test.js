@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
@@ -6,6 +7,36 @@ import { chromium } from 'playwright';
 const site = 'https://tinymel.test';
 const publicFiles = new URL('../public/', import.meta.url);
 const leafletFiles = new URL('../node_modules/leaflet/dist/', import.meta.url);
+
+async function openFixture(t, aircraft, scenery) {
+  const browser = await chromium.launch({ executablePath: process.env.TINYMEL_TEST_CHROMIUM });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 980 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(5000);
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin === 'https://unpkg.com' && url.pathname.startsWith('/leaflet@1.9.4/dist/')) {
+      const file = new URL(url.pathname.split('/').at(-1), leafletFiles);
+      return route.fulfill({ path: fileURLToPath(file), headers: { 'Access-Control-Allow-Origin': '*' } });
+    }
+    if (url.origin !== site) return route.abort();
+    if (url.pathname === '/api/meta') return route.fulfill({ json: { icao: 'YMML' } });
+    if (url.pathname === '/api/aircraft') return route.fulfill({ json: { source: 'fixture', aircraft } });
+    if (scenery && url.pathname === '/airport.json') return route.fulfill({ json: { aprons: [], runways: [] } });
+    if (scenery && url.pathname === '/scene.json') return route.fulfill({ json: scenery });
+    const file = new URL(url.pathname === '/' ? 'index.html' : url.pathname.slice(1), publicFiles);
+    return route.fulfill({ path: fileURLToPath(file) });
+  });
+
+  await page.goto(site, { waitUntil: 'domcontentloaded' });
+  await page.selectOption('#lighting', 'day');
+  await page.locator('.scene-overview').first().waitFor({ state: 'attached' });
+  await page.locator('.ac .tag').filter({ hasText: aircraft.at(-1).flight }).waitFor({ state: 'visible' });
+  const zoomIn = page.locator('#zoom-in');
+  for (let i = 0; i < 10 && !await page.locator('.ac canvas[width="360"]').count(); i++) await zoomIn.click();
+  await page.locator('.ac canvas[width="360"]').first().waitFor({ state: 'attached' });
+  return page;
+}
 
 // Set up an axis-aligned terminal in the miniature's ground plane. Its roof
 // projects up over the far apron and its near wall ends at screen Y=48 m.
@@ -85,33 +116,8 @@ async function visibleAircraftPixels(page) {
 }
 
 test('terminal depth hides only the part of a grounded aircraft behind it', { timeout: 30000 }, async (t) => {
-  const browser = await chromium.launch({ executablePath: process.env.TINYMEL_TEST_CHROMIUM });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1440, height: 980 }, reducedMotion: 'reduce' });
-  page.setDefaultTimeout(5000);
-  await page.route('**/*', async (route) => {
-    const url = new URL(route.request().url());
-    if (url.origin === 'https://unpkg.com' && url.pathname.startsWith('/leaflet@1.9.4/dist/')) {
-      const file = new URL(url.pathname.split('/').at(-1), leafletFiles);
-      return route.fulfill({ path: fileURLToPath(file), headers: { 'Access-Control-Allow-Origin': '*' } });
-    }
-    if (url.origin !== site) return route.abort();
-    if (url.pathname === '/api/meta') return route.fulfill({ json: { icao: 'YMML' } });
-    if (url.pathname === '/api/aircraft') return route.fulfill({ json: { source: 'fixture', aircraft: traffic } });
-    if (url.pathname === '/airport.json') return route.fulfill({ json: { aprons: [], runways: [] } });
-    if (url.pathname === '/scene.json') return route.fulfill({ json: scene });
-    const file = new URL(url.pathname === '/' ? 'index.html' : url.pathname.slice(1), publicFiles);
-    return route.fulfill({ path: fileURLToPath(file) });
-  });
-
-  await page.goto(site, { waitUntil: 'domcontentloaded' });
-  await page.selectOption('#lighting', 'day');
-  await page.locator('.scene-overview').first().waitFor({ state: 'attached' });
+  const page = await openFixture(t, traffic, scene);
   const labels = page.locator('.ac .tag');
-  await labels.filter({ hasText: 'JST404' }).waitFor({ state: 'visible' });
-  const zoomIn = page.locator('#zoom-in');
-  for (let i = 0; i < 10 && !await page.locator('.ac canvas[width="360"]').count(); i++) await zoomIn.click();
-  await page.locator('.ac canvas[width="360"]').first().waitFor({ state: 'attached' });
 
   const [behind, airborne, inFront, clear, airborneClear, behindConcourse, underBridge] = await visibleAircraftPixels(page);
   assert.ok(clear > 100, `the unobstructed aircraft is visible (${clear} pixels)`);
@@ -126,4 +132,89 @@ test('terminal depth hides only the part of a grounded aircraft behind it', { ti
   const [satelliteBehind, , , satelliteClear] = await visibleAircraftPixels(page);
   assert.ok(satelliteClear > 100, 'the unobstructed satellite marker is visible');
   assert.ok(satelliteBehind > satelliteClear * .85, 'the 3D terminal does not obscure aircraft in satellite view');
+});
+
+test('stationary aircraft clear the actual T3 footprint at a mapped stand', { timeout: 30000 }, async (t) => {
+  const airport = JSON.parse(await readFile(new URL('scene.json', publicFiles), 'utf8'));
+  const stand = airport.stands.find((line) => line.at(-1).join() === '-37.671069,144.845812'); // E8
+  const [lat, lon] = stand.at(-1);
+  const [approachLat, approachLon] = stand.at(-2);
+  const [, , terminalFootprint] = airport.terminals.find(([name]) => name === 'T3');
+  const parked = { hex: 'bb0001', flight: 'JST452', type: 'A321', lat, lon, ground: true, alt: 0, gs: 0 };
+  const taxiing = { ...parked, hex: 'bb0002', flight: 'JST999', gs: 8, heading: 352 };
+  const clear = {
+    ...parked, hex: 'bb0003', flight: 'JST888',
+    lat: lat + 2.3 * (approachLat - lat), lon: lon + 2.3 * (approachLon - lon),
+  };
+  const airborne = { ...taxiing, hex: 'bb0004', flight: 'JST777', ground: false, alt: 1800, gs: 130 };
+  const page = await openFixture(t, [parked, taxiing, clear, airborne]);
+
+  const boxes = await page.evaluate(() => {
+    function centre(rect) {
+      return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+    }
+    return [...document.querySelectorAll('.ac-wrap')].map((marker) => {
+      const canvas = marker.querySelector('canvas');
+      const [x, y] = centre(marker.getBoundingClientRect());
+      const [cx, cy] = centre(canvas.getBoundingClientRect());
+      const lift = parseFloat(marker.querySelector('.ac').style.getPropertyValue('--lift')) || 0;
+      return { flight: marker.querySelector('.tag').firstChild.textContent, anchor: [x, y],
+        shift: [cx - x, cy - y + lift], width: canvas.getBoundingClientRect().width };
+    });
+  });
+  const positions = Object.fromEntries(boxes.map(({ flight, ...box }) => [flight, box]));
+  const adjusted = positions[parked.flight];
+  assert.deepEqual(adjusted.anchor, positions[taxiing.flight].anchor, 'the reported marker anchor stays put');
+  assert.ok(Math.hypot(...positions[taxiing.flight].shift) < 0.1, 'a taxiing aircraft uses its reported position');
+  assert.ok(Math.hypot(...positions[clear.flight].shift) < 0.1, 'a clear parked aircraft uses its reported position');
+  assert.ok(Math.hypot(...positions[airborne.flight].shift) < 0.1, 'an airborne aircraft only gets its normal altitude lift');
+
+  const geometry = await page.evaluate(async ({ parked, stand, terminalFootprint, adjusted }) => {
+    const { aircraftArtwork } = await import('/aircraft-art.js');
+    const { miniatureProjection, pixelsPerMetre } = await import('/airport-scene.js');
+    const crs = miniatureProjection(L);
+    const art = aircraftArtwork(parked);
+    const latLng = L.latLng(parked.lat, parked.lon);
+    const projected = crs.latLngToPoint(latLng, 16);
+    const direction = crs.latLngToPoint(L.latLng(stand.at(-2)), 16).subtract(projected);
+    const [dx, dy] = adjusted.shift;
+    const along = (dx * direction.x + dy * direction.y) / Math.hypot(direction.x, direction.y);
+    const across = (dx * direction.y - dy * direction.x) / Math.hypot(direction.x, direction.y);
+    const scale = pixelsPerMetre(16) * art.canvasMetres / adjusted.width;
+    const anchor = crs.pointToLatLng(projected.add([dx * scale, dy * scale]), 16);
+
+    const [previousLat, previousLon] = stand.at(-2);
+    const heading = Math.atan2((parked.lon - previousLon) * Math.cos(parked.lat * Math.PI / 180), parked.lat - previousLat);
+    function withinTerminal(lat, lon) {
+      let inside = false;
+      for (let i = 0, j = terminalFootprint.length - 1; i < terminalFootprint.length; j = i++) {
+        const [aLat, aLon] = terminalFootprint[j];
+        const [bLat, bLon] = terminalFootprint[i];
+        if ((aLat > lat) !== (bLat > lat) && lon < aLon + (bLon - aLon) * (lat - aLat) / (bLat - aLat)) inside = !inside;
+      }
+      return inside;
+    }
+    function intersects({ lat, lon }) {
+      const lonMetres = 111320 * Math.cos(lat * Math.PI / 180);
+      return art.faces.some((face) => face.points.some(([x, y]) => {
+        const east = x * Math.cos(heading) - y * Math.sin(heading);
+        const north = -x * Math.sin(heading) - y * Math.cos(heading);
+        return withinTerminal(lat + north / 111320, lon + east / lonMetres);
+      }));
+    }
+    return { along, across, overlapsBefore: intersects(parked), overlapsAfter: intersects(anchor) };
+  }, { parked, stand, terminalFootprint, adjusted });
+  assert.equal(geometry.overlapsBefore, true, 'the fixture actually intrudes into the terminal');
+  assert.ok(geometry.along > 1 && Math.abs(geometry.across) < 1, 'the sprite moves back along the lead-in');
+  assert.equal(geometry.overlapsAfter, false, 'the parked aircraft clears the walls and roof footprint');
+  assert.ok(await page.locator('.ac .tag').filter({ hasText: parked.flight }).isVisible(), 'the corrected aircraft keeps its callsign');
+
+  await page.selectOption('#basemap', 'imagery');
+  const satelliteOffset = await page.locator('.ac-wrap').filter({ hasText: parked.flight }).evaluate((marker) => {
+    const box = marker.getBoundingClientRect();
+    const canvas = marker.querySelector('canvas').getBoundingClientRect();
+    return Math.hypot(canvas.x + canvas.width / 2 - box.x - box.width / 2,
+      canvas.y + canvas.height / 2 - box.y - box.height / 2);
+  });
+  assert.ok(satelliteOffset < 0.1, 'satellite view draws the aircraft at its reported position');
 });
