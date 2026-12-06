@@ -1,6 +1,7 @@
 import { miniatureHeading, pixelsPerMetre } from './airport-scene.js';
 import { createCloudRenderer } from './weather-clouds.js';
 import { createLightning, lightningPosition, paintLightning, scatterLightning } from './weather-lightning.js';
+import { createRainLens } from './weather-lens.js';
 import { createPrecipitationRenderer, projectRainLights, rainLightLocations } from './weather-rain.js';
 
 const TAU = Math.PI * 2;
@@ -242,6 +243,7 @@ export function createWeatherEffects(map) {
   const drawClouds = createCloudRenderer();
   const precipitation = createPrecipitationRenderer();
   const lightning = createLightning();
+  const drawRainLens = createRainLens(map);
   const mistSprites = new Map();
   let theme = 'day';
   let weather = sceneConditions(null);
@@ -294,6 +296,9 @@ export function createWeatherEffects(map) {
     }
     if (hasPrecipitation) precipitation.draw(ctx, width, height, elapsed, weather, palette, rainLights);
     if (strike) paintLightning(ctx, strike, flash);
+    if (weather.kind === 'rain' && weather.level === 3) {
+      drawRainLens(ctx, width, height, motion.matches ? 0 : elapsed, weather.wind);
+    }
   }
 
   function animate(now) {

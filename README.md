@@ -16,7 +16,8 @@ The airport card shows the latest YMML METAR, including surface wind,
 visibility, the lowest reported cloud base and precipitation. Fresh reports
 drive drifting cloud banks, haze and windsocks in the 3D miniature. Rain catches
 the airfield lights, runs off the map controls and leaves reflections on wet
-pavement. Reported thunderstorms light up the clouds and the airfield.
+pavement. In heavy rain, droplets near the edges refract the scene. Reported
+thunderstorms light up the clouds and the airfield.
 When precipitation is unavailable, the card shows **Unknown**.
 The separate TAF outlook shows expected changes in Melbourne time.
 Aircraft popups add origin and destination when the callsign resolves.

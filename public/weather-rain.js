@@ -8,16 +8,16 @@ const LAMPS = {
   runway: { haze: '136, 202, 242', drop: '#c5ecff', metres: 143, strength: .76 },
 };
 const DISTANCES = [
-  { rate: .67, length: 7, width: .46, opacity: .30 },
-  { rate: 1, length: 13, width: .70, opacity: .49 },
-  { rate: 1.4, length: 23, width: .98, opacity: .65 },
+  { rate: .64, length: 8, width: .55, opacity: .33 },
+  { rate: 1, length: 15, width: .82, opacity: .50 },
+  { rate: 1.46, length: 26, width: 1.08, opacity: .66 },
 ];
 
 function random(index, salt) {
   return wrap(Math.sin((index + 1) * 25.63 + salt * 17.71) * 43758.54, 1);
 }
 
-const DROPS = Array.from({ length: 440 }, (_, i) => [random(i, 1), random(i, 2), random(i, 3)]);
+const DROPS = Array.from({ length: 440 }, (_, i) => [random(i, 1), random(i, 2), random(i, 3), random(i, 4)]);
 
 export function rainLightLocations(airport, scene) {
   const terminals = scene.terminals.filter(([ref]) => ref).map(([, , ring]) => {
@@ -70,46 +70,65 @@ function rainLightAt(x, y, lights, illumination) {
   return colour;
 }
 
+function rainPaths() {
+  return { trails: new Path2D(), bodies: new Path2D(), glints: new Path2D() };
+}
+
 function drawRain(ctx, width, height, time, { level, wind }, palette, lights) {
-  const speed = (wind.speed ?? 0) + wind.gust * (.28 + .14 * Math.sin(time * 1.13));
   const direction = wind.variable ? Math.sin(time * .48) * .9 : Math.sin(wind.direction ?? 0);
-  const tilt = direction * clamp(speed / 35, 0, 1) * .66;
-  const count = Math.round(clamp(width * height / 5600, 28, 109) * [0, .78, 1.92, 3.90][level]);
-  const travel = time * (235 + level * 64);
+  const directionStrength = direction * clamp(((wind.speed ?? 0) + wind.gust * .33) / 35, 0, 1);
+  const lean = directionStrength * .65;
+  const crosswind = Math.min(wind.gust / 24, 1) * .13;
+  const count = Math.round(clamp(width * height / 5400, 28, 109) * [0, .80, 2.10, 3.98][level]);
+  const travel = time * (235 + level * 68);
   ctx.save();
   ctx.lineCap = 'round';
   for (const [layer, depth] of DISTANCES.entries()) {
-    const paths = { ambient: new Path2D(), apron: new Path2D(), runway: new Path2D() };
-    const tips = new Path2D();
+    const paths = { ambient: rainPaths(), apron: rainPaths(), runway: rainPaths() };
     for (let i = layer; i < count; i += DISTANCES.length) {
-      const [x, y, grain] = DROPS[i];
-      const advance = travel * depth.rate * (.73 + grain * .56);
-      const px = wrap(x * (width + 80) + tilt * advance, width + 80) - 40;
+      const [x, y, grain, phase] = DROPS[i];
+      const advance = travel * depth.rate * (.73 + grain * .63);
+      const sway = Math.sin(time * 1.08 + phase * TAU);
+      const tilt = lean + crosswind * sway;
+      const swayOffset = crosswind * (235 + level * 68) * (Math.cos(phase * TAU) - Math.cos(time * 1.08 + phase * TAU));
+      const px = wrap(x * (width + 80) + lean * advance + swayOffset * depth.rate, width + 80) - 40;
       const py = wrap(y * (height + 90) + advance, height + 90) - 45;
-      const length = depth.length * (.58 + grain * .75 + level * .10);
-      const colour = rainLightAt(px, py, lights, palette.illumination);
-      paths[colour].moveTo(px, py);
-      paths[colour].lineTo(px + tilt * length, py + length);
-      if (layer === 2 && grain > .78) {
-        tips.moveTo(px + tilt * length * .78, py + length * .78);
-        tips.lineTo(px + tilt * length, py + length);
+      // Shifting curtains leave some areas with only fine rain between the gusts.
+      const shower = Math.sin(px * .014 + py * .004 - time * .82)
+        + Math.sin(px * .006 - py * .013 + time * .66);
+      if (phase < .12 && shower < -.45) continue;
+      const length = depth.length * (.51 + grain * .85 + level * .12);
+      const dx = tilt * length;
+      const { trails, bodies, glints } = paths[rainLightAt(px, py, lights, palette.illumination)];
+      trails.moveTo(px, py);
+      trails.lineTo(px + dx, py + length);
+      if (shower > -.8 || phase > .56) {
+        bodies.moveTo(px + dx * .32, py + length * .32);
+        bodies.lineTo(px + dx * .95, py + length * .95);
+      }
+      if (layer > 0 && grain > .58 && (shower > .10 || phase > .71)) {
+        glints.moveTo(px + dx * .73, py + length * .73);
+        glints.lineTo(px + dx, py + length);
       }
     }
-    for (const [colour, path] of Object.entries(paths)) {
+    for (const [colour, { trails, bodies, glints }] of Object.entries(paths)) {
       const lit = colour !== 'ambient';
-      ctx.globalAlpha = depth.opacity * (lit ? .24 : .40);
-      ctx.lineWidth = depth.width * (lit ? 3.4 : 2.5);
-      ctx.strokeStyle = lit ? LAMPS[colour].drop : palette.rainShadow;
-      ctx.stroke(path);
-      ctx.globalAlpha = clamp(depth.opacity * (lit ? 1.58 : 1), 0, .96);
-      ctx.strokeStyle = lit ? LAMPS[colour].drop : palette.light;
-      ctx.lineWidth = depth.width * (lit ? 1.3 : 1);
-      ctx.stroke(path);
+      const highlight = lit ? LAMPS[colour].drop : palette.light;
+      ctx.globalAlpha = depth.opacity * (lit ? .19 : .24);
+      ctx.lineWidth = depth.width * (lit ? 4.2 : 2.5);
+      ctx.strokeStyle = lit ? highlight : palette.rainShadow;
+      ctx.stroke(trails);
+      ctx.globalAlpha = depth.opacity * (lit ? .62 : .34);
+      ctx.strokeStyle = highlight;
+      ctx.lineWidth = depth.width * 1.18;
+      ctx.stroke(trails);
+      ctx.globalAlpha = clamp(depth.opacity * (lit ? 1.14 : .77), 0, .92);
+      ctx.lineWidth = depth.width * .93;
+      ctx.stroke(bodies);
+      ctx.globalAlpha = lit ? .86 : .63;
+      ctx.lineWidth = depth.width * .68;
+      ctx.stroke(glints);
     }
-    ctx.globalAlpha = .72;
-    ctx.strokeStyle = palette.light;
-    ctx.lineWidth = 1.08;
-    ctx.stroke(tips);
   }
   ctx.restore();
 }

@@ -247,15 +247,17 @@ button, select { cursor: pointer; }
 }
 
 .airfield.is-raining {
-  --runoff-bead: radial-gradient(ellipse at 44% 34%, #f0ffff 6%, #a3cdd2 24%, #6ba2ad 47%, #426d7b 62%, transparent 75%);
-  --runoff-pin: radial-gradient(ellipse, #b0d8d8 12%, #609da7 43%, transparent 75%);
+  --runoff-glint: radial-gradient(ellipse closest-side at 36% 29%, #fff 15%, #fafff4dd 28%, transparent 78%);
+  --runoff-lens: radial-gradient(ellipse closest-side at 51% 51%, #f1f9ed20 23%, #c6d8c653 52%, #4e655c64 83%, transparent 100%);
+  --runoff-film: radial-gradient(ellipse closest-side at 46% 42%, #fcfff6cb, #8a9f8d5c 66%, transparent 100%);
 }
 
 .airfield.is-raining :is(.rain-surface, .leaflet-popup-content-wrapper, .leaflet-control-attribution) {
-  background-image: var(--runoff-pin), var(--runoff-pin), linear-gradient(#8eb3b738, transparent);
+  background-image: var(--runoff-film), var(--runoff-film), var(--runoff-film),
+    linear-gradient(#f9fff28c, #859b842c 1.5px, transparent 5px);
   background-repeat: no-repeat;
-  background-size: 9px 4px, 6px 3px, 100% 7px;
-  background-position: left 12px top 1px, right 12px top 1px, top;
+  background-size: 7px 3px, 3px 2px, 9px 2px, 100% 6px;
+  background-position: left 12px top 1px, left 22px top 2px, right 14px top 1px, top;
 }
 
 .airfield.is-raining .leaflet-popup-content-wrapper { position: relative; }
@@ -271,17 +273,20 @@ button, select { cursor: pointer; }
 
 .airfield.is-raining :is(.rain-surface, .leaflet-popup-content-wrapper, .leaflet-control-attribution)::before,
 .airfield.is-raining :is(.rain-surface, .leaflet-popup-content-wrapper, .leaflet-control-attribution)::after {
-  --bead-size: var(--runoff-size, 5px);
+  --bead-size: calc(var(--runoff-size, 5px) * var(--bead-scale, 1));
+  --bead-length: calc(var(--bead-size) * 1.45);
+  --bead-trail: calc(var(--bead-size) * 2.65);
   content: "";
   position: absolute;
   z-index: 3;
   inset-block: var(--runoff-inset, 5px);
   width: var(--bead-size);
   pointer-events: none;
-  background-image: var(--runoff-bead), linear-gradient(transparent, #629aa37a), var(--runoff-pin);
+  background-image: var(--runoff-glint), var(--runoff-lens),
+    linear-gradient(transparent, #607e7160 84%, #fff0);
   background-repeat: no-repeat;
-  background-size: 100% calc(var(--bead-size) * 1.55), 1px calc(var(--bead-size) * 1.9), 55% var(--bead-size);
-  background-position: center 23%, center calc(23% - 4px), left top;
+  background-size: 100% var(--bead-length), 100% var(--bead-length), 1px var(--bead-trail);
+  background-position: center 24%, center 24%, center calc(24% - 5px);
   animation: var(--runoff-animation, none) var(--runoff-duration, 4.8s) var(--runoff-offset, -1s) linear infinite;
 }
 
@@ -289,13 +294,14 @@ button, select { cursor: pointer; }
   left: 0;
 }
 .airfield.is-raining :is(.rain-surface, .leaflet-popup-content-wrapper, .leaflet-control-attribution)::after {
+  --bead-scale: .76;
   right: 0;
-  background-position: center 54%, center calc(54% - 4px), right top;
+  background-position: center 58%, center 58%, center calc(58% - 5px);
   animation-delay: calc(var(--runoff-offset, -1s) - 2.1s);
 }
 
 .airfield.is-raining :is(.ac .tag, .airport-label .runway-label) {
-  box-shadow: inset 0 1px #a2c9cb;
+  box-shadow: inset 0 1px #e1f0e49e;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -310,12 +316,13 @@ button, select { cursor: pointer; }
 }
 
 @keyframes rain-runoff {
-  0% { opacity: .15; background-position: center 0%, center -4px, center top; }
-  20%, 34% { opacity: 1; background-position: center 8%, center calc(8% - 4px), center top; }
-  54% { background-position: center 25%, center calc(25% - 4px), center top; }
-  72% { background-position: center 52%, center calc(52% - 4px), center top; }
-  92% { opacity: .9; background-position: center 96%, center calc(96% - 4px), center top; }
-  100% { opacity: 0; background-position: center 100%, center calc(100% - 4px), center top; }
+  0% { opacity: 0; background-position: center 0%, center 0%, center -5px; }
+  20% { opacity: .8; background-position: center 3%, center 3%, center calc(3% - 5px); }
+  35%, 43% { opacity: 1; background-position: center 6%, center 6%, center calc(6% - 5px); }
+  60% { background-position: center 20%, center 20%, center calc(20% - 5px); }
+  78% { background-position: center 53%, center 53%, center calc(53% - 5px); }
+  94% { opacity: .76; background-position: center 98%, center 98%, center calc(98% - 5px); }
+  100% { opacity: 0; background-position: center 100%, center 100%, center calc(100% - 5px); }
 }
 
 .location-card h2 { font-size: 27px; }
