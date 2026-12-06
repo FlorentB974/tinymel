@@ -177,8 +177,12 @@ function updateZoomControls() {
   const zoom = map.getZoom();
   $('zoom-in').disabled = zoom >= map.getMaxZoom();
   $('zoom-out').disabled = zoom <= map.getMinZoom();
-  $('map').style.setProperty('--metre-size', `${pixelsPerMetre(zoom)}px`);
-  for (const plane of state.planes.values()) updateAltitudeVisuals(plane);
+  const metreSize = pixelsPerMetre(zoom);
+  for (const plane of state.planes.values()) {
+    updateAircraftSize(plane, metreSize);
+    updateAltitudeVisuals(plane);
+    if (plane.renderedMask) drawPlane(plane);
+  }
 }
 
 $('zoom-in').addEventListener('click', () => cameraZoom.change(0.65));
@@ -465,6 +469,49 @@ const wrap360 = (angle) => ((angle % 360) + 360) % 360;
 const headingDelta = (from, to) => wrap360(to - from + 180) - 180;
 const reportedHeading = (d) => d.heading ?? d.track ?? null;
 
+function updateAircraftSize(p, metreSize) {
+  const vehicle = p.art.family === 'vehicle';
+  const minimum = vehicle ? 15 : p.art.family === 'heli' ? 36 : 29;
+  const maximum = vehicle ? 40 : 330;
+  p.pixelWidth = Math.max(minimum, Math.min(maximum, p.art.canvasMetres * metreSize));
+  p.el.style.setProperty('--visual-size', `${p.pixelWidth}px`);
+}
+
+function groundOcclusion(p) {
+  if (basemapKey !== 'illustrated' || !scenery || !isGround(p.data)) {
+    p.occlusion = null;
+    return null;
+  }
+  const zoom = map.getZoom();
+  // Leaflet snaps the marker anchor to a map pixel before positioning the icon.
+  const point = map.project(p.marker.getLatLng(), zoom).round();
+  const cached = p.occlusion;
+  if (cached?.scenery === scenery && cached.zoom === zoom && cached.width === p.pixelWidth && cached.point.equals(point)) {
+    return cached.mask;
+  }
+  const mask = scenery.aircraftOcclusion(point, zoom, p.pixelWidth);
+  p.occlusion = { scenery, zoom, width: p.pixelWidth, point, mask };
+  return mask;
+}
+
+function showOccludedAircraft(canvas, sprite, mask) {
+  if (canvas.width !== sprite.width || canvas.height !== sprite.height) {
+    canvas.width = sprite.width;
+    canvas.height = sprite.height;
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(sprite, 0, 0);
+  const scale = canvas.width / mask.width;
+  ctx.setTransform(scale, 0, 0, scale, -mask.x * scale, -mask.y * scale);
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.fillStyle = '#000';
+  ctx.fill(mask.path);
+  ctx.restore();
+}
+
 function updateAltitudeVisuals(p) {
   const d = p.data;
   if (basemapKey === 'illustrated' && !isGround(d) && (d.alt ?? 0) > 0) {
@@ -501,17 +548,22 @@ function drawPlane(p) {
   const climb = !airborne || helicopter || p.data.vs == null ? 0 : Math.max(-4, Math.min(4, Math.round(p.data.vs / 300)));
   const landingLight = theme !== 'day' && (isGround(p.data) ? (p.data.gs ?? 0) > 2 : (p.data.alt ?? 9999) < 5000);
   const key = `${basemapKey}/${theme}/${detail}/${bearing}/${airborne}/${gearDown}/${climb}/${landingLight}`;
-  if (p.viewKey === key) return;
-  p.viewKey = key;
-  if (bearing === null) {
-    // Use a fixed portrait for unknown bearings. Rotorcraft need an oblique
-    // portrait so that the main rotor and tail boom remain recognizable.
+  const mask = groundOcclusion(p);
+  if (p.viewKey === key && p.renderedMask === mask) return;
+  // Keep a reusable unmasked sprite only while scenery overlaps the marker.
+  const sprite = mask ? (p.sprite ??= document.createElement('canvas')) : p.canvas;
+  if (p.viewKey !== key || p.renderedSprite !== sprite) {
+    // An oblique portrait keeps the main rotor legible when heading is unknown.
     const portrait = helicopter ? { heading: 218, pitch: .72 } : { heading: 180, pitch: 0 };
-    renderAircraft(p.canvas, p.art, { ...portrait, detail, theme, airborne, gearDown, climb, landingLight });
-    return;
+    const camera = bearing === null ? portrait : basemapKey === 'illustrated'
+      ? miniatureAircraftCamera(bearing) : { heading: bearing, pitch: 1 };
+    renderAircraft(sprite, p.art, { ...camera, detail, theme, airborne, gearDown, climb, landingLight });
+    p.viewKey = key;
+    p.renderedSprite = sprite;
   }
-  const camera = basemapKey === 'illustrated' ? miniatureAircraftCamera(bearing) : { heading: bearing, pitch: 1 };
-  renderAircraft(p.canvas, p.art, { ...camera, detail, theme, airborne, gearDown, climb, landingLight });
+  if (mask) showOccludedAircraft(p.canvas, sprite, mask);
+  else p.sprite = null;
+  p.renderedMask = mask;
 }
 
 function offsetMetres(a, b) {
@@ -696,7 +748,7 @@ function paint(p) {
   if (p.art !== art) {
     p.art = art;
     p.viewKey = '';
-    p.el.style.setProperty('--aircraft-metres', art.canvasMetres ?? art.metres);
+    updateAircraftSize(p, pixelsPerMetre(map.getZoom()));
     p.el.classList.toggle('is-vehicle', art.family === 'vehicle');
     p.el.classList.toggle('is-helicopter', art.family === 'heli');
   }
@@ -1271,7 +1323,7 @@ map.on('zoomend', () => {
   for (const p of state.planes.values()) {
     updateLabelVisibility(p);
     updateAltitudeVisuals(p);
-  drawPlane(p);
+    drawPlane(p);
   }
   updateSceneLabels();
 });

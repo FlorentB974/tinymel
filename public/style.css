@@ -582,7 +582,7 @@ button, select { cursor: pointer; }
 
 .ac-wrap { cursor: pointer; }
 .ac {
-  --visual-size: clamp(29px, calc(var(--aircraft-metres, 35) * var(--metre-size, 1px)), 330px);
+  --visual-size: 29px;
   position: absolute;
   top: 50%;
   left: 50%;
@@ -592,8 +592,6 @@ button, select { cursor: pointer; }
   transition: opacity 0.3s;
   color: var(--band);
 }
-.ac.is-vehicle { --visual-size: clamp(15px, calc(var(--aircraft-metres) * var(--metre-size)), 40px); }
-.ac.is-helicopter { --visual-size: clamp(36px, calc(var(--aircraft-metres) * var(--metre-size)), 330px); }
 .ac-body {
   position: relative;
   width: 100%;
