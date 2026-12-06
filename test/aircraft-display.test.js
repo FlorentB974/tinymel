@@ -55,6 +55,8 @@ test('aircraft stay visible through scene loading and use the correct stand dire
   const browser = await chromium.launch({ executablePath: process.env.TINYMEL_TEST_CHROMIUM });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 980 }, reducedMotion: 'reduce' });
+  // Match the daytime reference render regardless of when CI runs.
+  await page.clock.setFixedTime(new Date('2026-12-06T03:00:00Z'));
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
