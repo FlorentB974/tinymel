@@ -2,6 +2,7 @@
    The front end is deliberately dependency-light: Leaflet + plain JS. */
 
 import { aircraftArtwork, renderAircraft } from './aircraft-art.js';
+import { parkingClearance } from './parking-clearance.js';
 import {
   makeAirportScene,
   melbourneLighting,
@@ -36,6 +37,8 @@ const CFG = {
 const BAND = { GROUND: 'b-ground', LOW: 'b-low', MID: 'b-mid', HIGH: 'b-high' };
 const METAR_MAX_AGE_MS = 90 * 60_000;
 const WEATHER_REFRESH_MS = 5 * 60_000;
+const MAX_PARKING_SETBACK = 50;
+const METRES_PER_LATITUDE_DEGREE = 111320;
 
 const $ = (id) => document.getElementById(id);
 
@@ -189,8 +192,15 @@ function updateZoomControls() {
   const zoom = map.getZoom();
   $('zoom-in').disabled = zoom >= map.getMaxZoom();
   $('zoom-out').disabled = zoom <= map.getMinZoom();
-  $('map').style.setProperty('--metre-size', `${pixelsPerMetre(zoom)}px`);
-  for (const plane of state.planes.values()) updateAltitudeVisuals(plane);
+  const metreSize = pixelsPerMetre(zoom);
+  // Published as the map's current scale: the sprite size is clamped per
+  // airframe, so this is the only direct read of the zoom on the element.
+  $('map').style.setProperty('--metre-size', `${metreSize}px`);
+  for (const plane of state.planes.values()) {
+    updateAircraftSize(plane, metreSize);
+    updateAltitudeVisuals(plane);
+    if (plane.renderedMask || plane.parking?.setback) drawPlane(plane);
+  }
 }
 
 $('zoom-in').addEventListener('click', () => cameraZoom.change(0.65));
@@ -337,7 +347,6 @@ async function loadAirport() {
     weatherEffects.setAirfield(airport, scene);
     standLines = scene.stands;
     for (const plane of state.planes.values()) {
-      if (plane.heading !== null) continue;
       plane.standHeading = parkingHeading(plane.data);
       drawPlane(plane);
     }
@@ -488,19 +497,104 @@ const wrap360 = (angle) => ((angle % 360) + 360) % 360;
 const headingDelta = (from, to) => wrap360(to - from + 180) - 180;
 const reportedHeading = (d) => d.heading ?? d.track ?? null;
 
+function updateAircraftSize(p, metreSize) {
+  const vehicle = p.art.family === 'vehicle';
+  const minimum = vehicle ? 15 : p.art.family === 'heli' ? 36 : 29;
+  const maximum = vehicle ? 40 : 330;
+  p.pixelWidth = Math.max(minimum, Math.min(maximum, p.art.canvasMetres * metreSize));
+  p.el.style.setProperty('--visual-size', `${p.pixelWidth}px`);
+}
+
+function groundOcclusion(p) {
+  if (basemapKey !== 'illustrated' || !scenery || !isGround(p.data)) {
+    p.occlusion = null;
+    return null;
+  }
+  const zoom = map.getZoom();
+  // Leaflet snaps the marker anchor to a map pixel before positioning the icon.
+  const point = map.project(p.marker.getLatLng(), zoom).round().add(p.parkingPixels ?? [0, 0]);
+  const cached = p.occlusion;
+  if (cached?.scenery === scenery && cached.zoom === zoom && cached.width === p.pixelWidth && cached.point.equals(point)) {
+    return cached.mask;
+  }
+  const mask = scenery.aircraftOcclusion(point, zoom, p.pixelWidth);
+  p.occlusion = { scenery, zoom, width: p.pixelWidth, point, mask };
+  return mask;
+}
+
+function parkingSetback(p) {
+  const standHeading = p.standHeading;
+  const heading = p.heading ?? standHeading;
+  const { lat, lon, gs } = p.data;
+  if (basemapKey !== 'illustrated' || !scenery || standHeading === null || gs == null
+    || Math.abs(headingDelta(heading, standHeading)) > 25) {
+    p.parking = null;
+    return 0;
+  }
+  const prior = p.parking;
+  if (prior?.scenery === scenery && prior.art === p.art && prior.lat === lat && prior.lon === lon
+    && prior.heading === heading && prior.standHeading === standHeading) return prior.setback;
+
+  const reach = p.art.canvasMetres / 2 + MAX_PARKING_SETBACK;
+  const footprints = scenery.parkingFootprints([lat, lon], reach);
+  const setback = parkingClearance(p.art, heading, footprints, MAX_PARKING_SETBACK, standHeading);
+  p.parking = { scenery, art: p.art, lat, lon, heading, standHeading, setback };
+  return setback;
+}
+
+function updateParkingOffset(p) {
+  const setback = parkingSetback(p);
+  if (!setback && !p.parkingPixels) return;
+  let offset = L.point(0, 0);
+  if (setback) {
+    const { lat, lng } = p.marker.getLatLng();
+    const heading = p.standHeading * Math.PI / 180;
+    const delta = setback / METRES_PER_LATITUDE_DEGREE;
+    const adjusted = [lat - delta * Math.cos(heading), lng - delta * Math.sin(heading) / Math.cos(lat * Math.PI / 180)];
+    offset = map.project(adjusted).round().subtract(map.project([lat, lng]).round());
+  }
+  if (offset.equals(p.parkingPixels ?? [0, 0])) return;
+
+  p.parkingPixels = setback ? offset : null;
+  p.el.style.setProperty('--parking-x', `${offset.x}px`);
+  p.el.style.setProperty('--parking-y', `${offset.y}px`);
+  const popup = p.marker.getPopup();
+  p.popupOffset ??= L.point(popup.options.offset);
+  popup.options.offset = p.popupOffset.add(offset);
+  if (p.marker.isPopupOpen()) popup.update();
+}
+
+function showOccludedAircraft(canvas, sprite, mask) {
+  if (canvas.width !== sprite.width || canvas.height !== sprite.height) {
+    canvas.width = sprite.width;
+    canvas.height = sprite.height;
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(sprite, 0, 0);
+  const scale = canvas.width / mask.width;
+  ctx.setTransform(scale, 0, 0, scale, -mask.x * scale, -mask.y * scale);
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.fillStyle = '#000';
+  ctx.fill(mask.path);
+  ctx.restore();
+}
+
 function updateAltitudeVisuals(p) {
   const d = p.data;
   if (basemapKey === 'illustrated' && !isGround(d) && (d.alt ?? 0) > 0) {
     const liftFactor = Math.min(1, Math.log1p(d.alt / 450) / Math.log1p(25000 / 450));
-    const maxLift = Math.max(14, Math.min(44, 18 + (map.getZoom() - 12) * 4));
+    const maxLift = Math.max(11, Math.min(27, 13 + (map.getZoom() - 12) * 2.2));
     const liftPx = liftFactor * maxLift;
-    const liftScale = 1 + liftFactor * 0.08;
+    const liftScale = 1 + liftFactor * 0.04;
     const shadowScale = Math.max(0.58, 1 - liftFactor * 0.34);
-    const shadowOpacity = Math.max(0.28, 0.72 - liftFactor * 0.36);
+    const shadowOpacity = Math.max(0.19, 0.46 - liftFactor * 0.23);
     p.el.style.setProperty('--lift', `${liftPx.toFixed(1)}px`);
     p.el.style.setProperty('--lift-scale', liftScale.toFixed(3));
-    p.el.style.setProperty('--shadow-x', `${(liftPx * 0.42).toFixed(1)}px`);
-    p.el.style.setProperty('--shadow-y', `${(liftPx * 0.24).toFixed(1)}px`);
+    p.el.style.setProperty('--shadow-x', `${(liftPx * 0.28).toFixed(1)}px`);
+    p.el.style.setProperty('--shadow-y', `${(liftPx * 0.16).toFixed(1)}px`);
     p.el.style.setProperty('--shadow-scale', shadowScale.toFixed(3));
     p.el.style.setProperty('--shadow-opacity', shadowOpacity.toFixed(2));
     p.el.classList.add('is-airborne');
@@ -519,24 +613,33 @@ function drawPlane(p) {
   const bearing = heading === null ? null : wrap360(Math.round(heading / step) * step);
   const theme = basemapKey === 'illustrated' ? resolvedLighting() : 'day';
   const airborne = basemapKey === 'illustrated' && !isGround(p.data) && (p.data.alt ?? 0) > 0;
+  const helicopter = p.art.family === 'heli';
   const gearDown = !airborne || (p.data.alt ?? 0) < 1500;
-  const climb = !airborne || p.data.vs == null ? 0 : Math.max(-8, Math.min(8, Math.round(p.data.vs / 250) * 1.5));
+  const climb = !airborne || helicopter || p.data.vs == null ? 0 : Math.max(-4, Math.min(4, Math.round(p.data.vs / 300)));
   const landingLight = theme !== 'day' && (isGround(p.data) ? (p.data.gs ?? 0) > 2 : (p.data.alt ?? 9999) < 5000);
   const key = `${basemapKey}/${theme}/${detail}/${bearing}/${airborne}/${gearDown}/${climb}/${landingLight}`;
-  if (p.viewKey === key) return;
-  p.viewKey = key;
-  if (bearing === null) {
-    // The head-on view shows the aircraft without implying a map bearing.
-    renderAircraft(p.canvas, p.art, { heading: 180, pitch: 0, detail, theme, airborne, gearDown, climb, landingLight });
-    return;
+  updateParkingOffset(p);
+  const mask = groundOcclusion(p);
+  if (p.viewKey === key && p.renderedMask === mask) return;
+  // Keep a reusable unmasked sprite only while scenery overlaps the marker.
+  const sprite = mask ? (p.sprite ??= document.createElement('canvas')) : p.canvas;
+  if (p.viewKey !== key || p.renderedSprite !== sprite) {
+    // An oblique portrait keeps the main rotor legible when heading is unknown.
+    const portrait = helicopter ? { heading: 218, pitch: .72 } : { heading: 180, pitch: 0 };
+    const camera = bearing === null ? portrait : basemapKey === 'illustrated'
+      ? miniatureAircraftCamera(bearing) : { heading: bearing, pitch: 1 };
+    renderAircraft(sprite, p.art, { ...camera, detail, theme, airborne, gearDown, climb, landingLight });
+    p.viewKey = key;
+    p.renderedSprite = sprite;
   }
-  const camera = basemapKey === 'illustrated' ? miniatureAircraftCamera(bearing) : { heading: bearing, pitch: 1 };
-  renderAircraft(p.canvas, p.art, { ...camera, detail, theme, airborne, gearDown, climb, landingLight });
+  if (mask) showOccludedAircraft(p.canvas, sprite, mask);
+  else p.sprite = null;
+  p.renderedMask = mask;
 }
 
 function offsetMetres(a, b) {
-  const north = (b.lat - a.lat) * 111320;
-  const east = (b.lon - a.lon) * 111320 * Math.cos((a.lat * Math.PI) / 180);
+  const north = (b.lat - a.lat) * METRES_PER_LATITUDE_DEGREE;
+  const east = (b.lon - a.lon) * METRES_PER_LATITUDE_DEGREE * Math.cos((a.lat * Math.PI) / 180);
   return { east, north };
 }
 
@@ -676,7 +779,7 @@ function createPlane(d) {
     viewKey: '',
     tag: el.querySelector('.tag'),
     heading,
-    standHeading: heading === null ? parkingHeading(d) : null,
+    standHeading: parkingHeading(d),
     disp: { lat: d.lat, lon: d.lon, heading },
     trail: [[d.lat, d.lon]],
     anim: null,
@@ -716,8 +819,9 @@ function paint(p) {
   if (p.art !== art) {
     p.art = art;
     p.viewKey = '';
-    p.el.style.setProperty('--aircraft-metres', art.metres);
+    updateAircraftSize(p, pixelsPerMetre(map.getZoom()));
     p.el.classList.toggle('is-vehicle', art.family === 'vehicle');
+    p.el.classList.toggle('is-helicopter', art.family === 'heli');
   }
   updateAltitudeVisuals(p);
   drawPlane(p);
@@ -764,7 +868,7 @@ function upsert(d) {
   const p = existing;
   const jump = metresBetween(p.disp, d);
   p.heading = reportedHeading(d) ?? movementHeading(p.data, d) ?? p.heading;
-  p.standHeading = p.heading === null ? parkingHeading(d) : null;
+  p.standHeading = parkingHeading(d);
   p.disp.heading ??= p.heading;
   const fromHeading = p.disp.heading;
   const animate = !prefersReduced && jump < 15000;
@@ -1350,7 +1454,7 @@ map.on('zoomend', () => {
   for (const p of state.planes.values()) {
     updateLabelVisibility(p);
     updateAltitudeVisuals(p);
-  drawPlane(p);
+    drawPlane(p);
   }
   updateSceneLabels();
 });

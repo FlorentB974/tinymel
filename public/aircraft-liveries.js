@@ -1,16 +1,36 @@
-// Standard fleet paint schemes. The live feed identifies an operator, while
-// special paint on individual registrations can differ from that fleet.
+// Representative fleet paint, redrawn in TinyMel. The individual markings
+// below describe known airframes separately from the operator's fleet paint.
 const white = '#f9f8ef';
+const qantas = {
+  // https://news.qantas.com/media-releases/2016/flying-kangaroo-receives-an-update-as-qantas-prepares-to-welcome-dreamliner
+  scheme: 'qantas', body: white, belly: white, tail: '#d71920', rear: '#d71920',
+  tip: '#d71920', accent: '#b5b8ba', ink: '#393a3c', badge: 'kangaroo', titleAt: .27, titleSize: .26,
+};
 const liveries = {
-  QFA: { title: 'QANTAS', body: white, tail: '#d92d35', rear: '#d92d35', tip: '#d92d35', badge: 'kangaroo' },
-  QLK: { title: 'QANTASLINK', body: white, tail: '#d92d35', rear: '#d92d35', tip: '#d92d35', badge: 'kangaroo' },
-  JST: { title: 'Jetstar', body: '#bfc9cf', tail: '#ed772b', engine: '#eb782f', ink: '#222734', tip: '#ed772b', badge: 'star' },
-  VOZ: { title: 'Virgin Australia', body: white, tail: '#cf173a', ink: '#ba2343', badge: 'virgin' },
+  QFA: { ...qantas, title: 'QANTAS' },
+  QLK: { ...qantas, title: 'QANTASLINK', wordmark: 'QantasLink', titleSize: .31 },
+  // https://www.airbus.com/sites/g/files/jlcbta136/files/2022-07/EN_Jetstar%20Airways%20takes%20delivery%20of%20first%20A321neo.pdf
+  JST: { title: 'Jetstar', scheme: 'jetstar', body: '#c4c8cb', belly: '#ec641f', tail: '#ec641f',
+    rear: '#ec641f', engine: '#c4c8cb', engineBelly: '#eb631e', ink: '#24242b', accent: '#f16b23',
+    tip: '#ed6723', badge: 'jetstar',
+    titleAt: .29, titleSize: .36 },
+  // https://www.virginaustralia.com/us/en/travel-info/flying-with-us/our-fleet/
+  VOZ: { title: 'Virgin Australia', scheme: 'virgin', body: white, belly: '#e6e8e9', tail: '#c71544',
+    tip: '#c71544', ink: '#bf1745', accent: '#c71544', accent2: '#721744', badge: 'virgin', titleSize: .37 },
   REX: { title: 'rex', body: white, tail: '#25366b', engine: '#243b79', ink: '#35467a', badge: 'rex' },
-  ANZ: { title: 'AIR NEW ZEALAND', body: white, tail: '#182426', rear: '#182426', tip: '#182426', badge: 'koru' },
-  SIA: { title: 'SINGAPORE AIRLINES', body: white, tail: '#223458', stripe: ['#243d72', '#d5a243'], badge: 'bird' },
-  UAE: { title: 'Emirates', body: white, tail: '#eee8d8', ink: '#9b7029', tip: '#bd2437', badge: 'flag' },
-  CPA: { title: 'CATHAY PACIFIC', body: '#e6efec', tail: '#245d5c', stripe: ['#398e80'], badge: 'brushwing' },
+  ANZ: { title: 'AIR NEW ZEALAND', scheme: 'airNewZealand', body: white, belly: '#edf0ed', tail: '#18191c',
+    rear: '#18191c', accent: white, engine: white, tip: '#18191c', ink: '#202124', badge: 'koru', titleSize: .32 },
+  // https://www.airbus.com/sites/g/files/jlcbta136/files/09ca62b23488d3be10eb6f75297629fa_EN-First-ULR-A350XWB-Rolls-Out.pdf
+  SIA: { title: 'SINGAPORE AIRLINES', scheme: 'singapore', body: white, belly: '#f0f0eb', tail: '#172b4f',
+    stripe: ['#1c3158', '#c6923c'], ink: '#1c3158', accent: '#c6923c', badge: 'singaporeBird', titleAt: .31,
+    titleSize: .40, titleHeight: .19 },
+  // https://www.emirates.com/media-centre/emirates-unveils-new-signature-livery-for-its-fleet/
+  UAE: { title: 'Emirates', scheme: 'emirates', body: white, belly: white, tail: white, engine: white,
+    ink: '#a37635', accent: '#c41c2a', accent2: '#00843d', tip: '#c41c2a', badge: 'flag', titleAt: .29,
+    titleSize: .39, titleHeight: .18, subtitle: 'الإمارات' },
+  // https://www.cathaypacific.com/cx/en_GB/inspiration/cathay-stories/how-cathay-pacific-refreshed-its-aircraft-livery.html
+  CPA: { title: 'CATHAY PACIFIC', scheme: 'cathay', body: '#f4f6f3', belly: '#d7dedd', tail: '#006663',
+    stripe: ['#bcc7c5'], accent: '#006663', ink: '#006663', tip: '#00716a', badge: 'brushwing', titleSize: .33 },
   CSN: { title: 'CHINA SOUTHERN', body: white, tail: '#244882', stripe: ['#3165a0'], badge: 'flower' },
   CES: { title: 'CHINA EASTERN', body: white, tail: white, ink: '#1c386c', badge: 'ribbon' },
   CCA: { title: 'AIR CHINA', body: white, tail: white, stripe: ['#b42c41'], badge: 'redBird' },
@@ -28,8 +48,12 @@ const liveries = {
   TGW: { title: 'Scoot', body: white, tail: '#f6c53c', rear: '#f6c53c', engine: '#f6c53c', ink: '#332e27' },
   SDC: { title: 'SUNCLASS', body: white, tail: '#e77746' },
   FJI: { title: 'FIJI AIRWAYS', body: white, tail: '#4b352b', ink: '#4b352b', badge: 'grid' },
-  ETD: { title: 'ETIHAD', body: '#f2eee0', tail: '#c49a5e', ink: '#8c6430', badge: 'grid' },
-  QTR: { title: 'QATAR', body: '#f0efeb', tail: '#dcddda', ink: '#742446', badge: 'oryx' },
+  ETD: { title: 'ETIHAD', scheme: 'etihad', body: '#f2eee3', belly: '#e3dbca', tail: '#c5a981',
+    rear: '#dbc6a4', ink: '#927043', accent: '#ad8154', accent2: '#e3d0ae', tip: '#b29970', badge: 'facets',
+    titleSize: .33, subtitle: 'الاتحاد' },
+  QTR: { title: 'QATAR', scheme: 'qatar', body: '#dce0df', belly: '#f3f3ee', tail: '#dce0df',
+    ink: '#721b45', accent: '#751d49', engine: '#dce0df', tip: '#721b45', badge: 'oryx', titleSize: .44,
+    titleAt: .31, titleHeight: .24, subtitle: 'القطرية' },
   PAL: { title: 'Philippines', body: white, tail: white, badge: 'philippines' },
   THY: { title: 'TURKISH AIRLINES', body: white, tail: '#c82032', ink: '#1d2b3a', badge: 'globe' },
   ANA: { title: 'ANA', body: white, tail: '#153a7a', stripe: ['#184896'], ink: '#153a7a', badge: 'ana' },
@@ -49,16 +73,20 @@ const liveries = {
   UTY: { title: 'Alliance', body: white, tail: '#1c3c6e', rear: '#1c3c6e', ink: '#1c3c6e', badge: 'star' },
   LNK: { title: 'Link Airways', body: white, tail: '#1a5e78', stripe: ['#257a94'], ink: '#1a5e78', badge: 'ribbon' },
   SHP: { title: 'Sharp Airlines', body: white, tail: '#1d4d82', stripe: ['#c92f3b'], ink: '#1d4d82', badge: 'ribbon' },
-  NWK: { title: 'QANTASLINK', body: white, tail: '#d92d35', rear: '#d92d35', tip: '#d92d35', badge: 'kangaroo' },
-  EFA: { title: 'QANTAS FREIGHT', body: white, tail: '#d92d35', rear: '#d92d35', tip: '#d92d35', badge: 'kangaroo' },
+  NWK: { ...qantas, title: 'QANTASLINK', wordmark: 'QantasLink', titleSize: .31 },
+  EFA: { ...qantas, title: 'QANTAS FREIGHT', wordmark: 'Qantas Freight', titleSize: .32 },
   TFX: { title: 'TEAM GLOBAL', body: '#e9ebea', tail: '#0b785c', stripe: ['#0b785c'], ink: '#0b785c', badge: 'ribbon' },
   PFY: { title: 'Pel-Air', body: white, tail: '#1c3a62', stripe: ['#2c5a8a'], ink: '#1c3a62', badge: 'ribbon' },
   FDX: { title: 'FedEx', body: white, tail: '#4d148c', ink: '#4d148c', badge: 'fedex' },
   UPS: { title: 'UPS', body: white, tail: '#351c15', rear: '#351c15', engine: '#351c15', ink: '#351c15', badge: 'shield' },
   DHL: { title: 'DHL', body: '#f7c72c', tail: '#f7c72c', rear: '#d40511', engine: '#f7c72c', ink: '#d40511', badge: 'dhl' },
-  AMV: { title: 'AMBULANCE', body: white, tail: '#176480', stripe: ['#2689a4'], ink: '#176480', badge: 'cross' },
+  // https://www.vhba.vic.gov.au/sites/default/files/2021-07/VHBA-Helicopter-and-medical-transport-landing-sites-planning-and-development-guidelines-June2021.pdf#page=1
+  AMV: { title: 'AMBULANCE', scheme: 'ambulance', body: white, belly: '#20375f', tail: '#e84431',
+    rear: '#20375f', ink: '#214570', accent: '#eb4334', accent2: '#5390bd', regInk: white, badge: 'cross' },
   RFD: { title: 'RFDS', body: white, tail: '#1a4278', stripe: ['#c42636'], ink: '#1a4278', badge: 'cross' },
-  POL: { title: 'POLICE', body: '#1f365c', tail: '#1f365c', stripe: ['#e2e7ec'], ink: '#f2f5f7', badge: 'star' },
+  // https://www.police.vic.gov.au/specialist-areas
+  POL: { title: 'POLICE', scheme: 'police', body: white, belly: '#172943', tail: '#172943',
+    rear: '#172943', ink: '#172943', accent: '#2d6198', regInk: white, badge: 'policeChecks' },
 };
 
 const aliases = {
@@ -77,6 +105,8 @@ const operatorCodes = new Map([
   ['qantaslink', 'QLK'], ['qantas airways', 'QFA'], ['qantas freight', 'EFA'], ['express freighters', 'EFA'],
   ['qantas', 'QFA'], ['jetstar airways', 'JST'], ['jetstar', 'JST'], ['virgin australia', 'VOZ'],
   ['regional express', 'REX'], ['rex airlines', 'REX'], ['emirates airline', 'UAE'], ['emirates', 'UAE'],
+  ['air new zealand', 'ANZ'], ['singapore airlines', 'SIA'], ['cathay pacific', 'CPA'],
+  ['etihad airways', 'ETD'], ['qatar airways', 'QTR'],
   ['airasia x', 'AXM'], ['airasia', 'AXM'], ['malaysia airlines', 'MAS'],
   ['turkish airlines', 'THY'], ['all nippon airways', 'ANA'], ['garuda indonesia', 'GIA'],
   ['batik air', 'BTK'], ['srilankan airlines', 'ALK'], ['royal brunei', 'RBA'],
@@ -93,22 +123,58 @@ const operatorCodes = new Map([
 const sortedOperatorKeys = [...operatorCodes.entries()].sort((a, b) => b[0].length - a[0].length);
 
 const neutral = { body: white, tail: '#59737c', tip: '#879b9f' };
+// https://boeing.mediaroom.com/2013-10-07-Boeing-Jetstar-celebrate-delivery-of-first-787-Dreamliner-for-Australia
+const jetstarDreamliner = {
+  ...liveries.JST, mark: 'jetstarDreamliner', belly: '#e55328', rear: '#c4c8cb', tail: '#c4c8cb',
+  engineBelly: null, tip: '#c4c8cb', badge: 'jetstarSilver',
+};
+const allBlack = {
+  ...liveries.ANZ, scheme: 'allBlack', body: '#191a1d', belly: '#191a1d', engine: '#191a1d',
+  ink: white, regInk: white,
+};
+const ambulanceHelicopter = { ...liveries.AMV, airframe: 'A139' };
+const policeHelicopter = { ...liveries.POL, airframe: 'A139' };
+const registrationPaint = new Map([
+  // https://www.flightradar24.com/data/aircraft/zk-nze
+  // https://flightcatcherpro.com/en/special-liveries/all-black-zk-okq
+  ['ZK-NZE', { ...allBlack, airframe: 'B789' }],
+  ['ZK-OKQ', { ...allBlack, airframe: 'B77W' }],
+  // https://www.emirates.com/media-centre/emirates-unveils-a-striking-new-uae-flag-livery-on-its-a380/
+  ['A6-EVG', { ...liveries.UAE, mark: 'uaeFlag', airframe: 'A388' }],
+  // https://www.helis.com/database/gps/YAFD/tracking
+  ...['VH-YXF', 'VH-YXG', 'VH-YXH', 'VH-YXI', 'VH-YXJ', 'VH-YXK'].map((reg) => [reg, ambulanceHelicopter]),
+  ...['VH-PVO', 'VH-PVQ', 'VH-PVR'].map((reg) => [reg, policeHelicopter]),
+].map(([registration, paint]) => [registration.replace('-', ''), { ...paint, registration }]));
 
 export function airlinePaint(aircraft) {
-  const operator = String(aircraft.operator ?? '').trim().toLowerCase();
-  const prefix = String(aircraft.flight ?? '').trim().toUpperCase().match(/^([A-Z]{2,3}|[A-Z][0-9]|[0-9][A-Z])(?=\d)/)?.[1];
-  const byCallsign = liveries[aliases[prefix] ?? prefix];
-  if (byCallsign) return byCallsign;
-  if (operator) {
-    const exact = liveries[operatorCodes.get(operator)];
-    if (exact) return exact;
-    for (const [key, code] of sortedOperatorKeys) {
-      if (operator.includes(key)) return liveries[code];
-    }
-    const byTitle = Object.values(liveries).find(({ title }) => title.toLowerCase() === operator);
-    if (byTitle) return byTitle;
+  const registration = String(aircraft.reg || aircraft.registration || '').toUpperCase().replace(/[\s-]/g, '');
+  const registered = registrationPaint.get(registration);
+  if (registered) return registered;
+
+  const flight = String(aircraft.flight ?? '').trim().toUpperCase();
+  const type = String(aircraft.type ?? '').trim().toUpperCase();
+  const category = String(aircraft.category ?? '').trim().toUpperCase();
+  // Melbourne HEMS and Air Wing flights can be missing registration and type.
+  // Their agencies also fly fixed-wing aircraft under other callsigns.
+  if (!type || type === 'A139' || type === 'AW139' || category === 'A7') {
+    if (/^(?:HM|RHD)0?[1-5]$/.test(flight)) return ambulanceHelicopter;
+    if (/^POL0?3[0-2]$/.test(flight)) return policeHelicopter;
   }
-  return neutral;
+
+  const operator = String(aircraft.operator ?? '').trim().toLowerCase();
+  const prefix = flight.match(/^([A-Z]{2,3}|[A-Z][0-9]|[0-9][A-Z])(?=\d)/)?.[1];
+  const byCallsign = liveries[aliases[prefix] ?? prefix];
+  let paint = byCallsign;
+  if (operator) {
+    const code = operatorCodes.get(operator) ?? sortedOperatorKeys.find(([key]) => operator.includes(key))?.[1];
+    const byOperator = liveries[code] ?? liveries[operator.toUpperCase()]
+      ?? Object.values(liveries).find(({ title }) => title.toLowerCase() === operator);
+    // Most Alliance E190s assigned to Qantas carry QantasLink fleet paint.
+    if (type === 'E190' && byOperator === liveries.UTY && byCallsign === liveries.QFA) return liveries.QLK;
+    paint = byOperator ?? byCallsign;
+  }
+  if (paint === liveries.JST && type === 'B788') return jetstarDreamliner;
+  return paint ?? neutral;
 }
 
 function poly(ctx, points, color) {
@@ -127,14 +193,26 @@ function disk(ctx, x, y, radius, color) {
   ctx.fill();
 }
 
+function star(ctx, x, y, size, color) {
+  const points = Array.from({ length: 10 }, (_, i) => {
+    const angle = i * Math.PI / 5 - Math.PI / 2;
+    const radius = i % 2 ? size * .46 : size;
+    return [x + Math.cos(angle) * radius, y + Math.sin(angle) * radius];
+  });
+  poly(ctx, points, color);
+}
+
 // Painted shapes are drawn in the plane of the tail fin, with the geometry
 // clipping the design to the fin outline.
 export function paintTailBadge(ctx, kind, mirror) {
-  const cream = '#fff8e5';
+  const cream = '#fff9ed';
   if (kind === 'flag') {
-    poly(ctx, [[0, 0], [1, 0], [1, .35], [0, .64]], '#148551');
-    poly(ctx, [[0, .7], [1, .44], [1, .67], [0, .94]], '#30383b');
-    poly(ctx, [[.10, 0], [.37, 0], [.47, 1], [.15, 1]], '#c82639');
+    ctx.save();
+    if (mirror) { ctx.translate(1, 0); ctx.scale(-1, 1); }
+    poly(ctx, [[.28, 0], [1, 0], [1, .30], [.84, .37], [.62, .39], [.44, .43], [.22, .57]], '#00833d');
+    poly(ctx, [[.17, .74], [.43, .62], [.67, .61], [1, .50], [1, .78], [.73, .83], [.43, .82], [.10, .94]], '#202124');
+    poly(ctx, [[.30, 0], [.54, 0], [.47, .22], [.35, .54], [.25, 1], [0, 1]], '#cc1f30');
+    ctx.restore();
     return;
   }
   if (kind === 'philippines' || kind === 'ribbon') {
@@ -152,12 +230,66 @@ export function paintTailBadge(ctx, kind, mirror) {
     return;
   }
   if (kind === 'star') {
-    const points = Array.from({ length: 10 }, (_, i) => {
-      const angle = i * Math.PI / 5 - Math.PI / 2;
-      const radius = i % 2 ? .125 : .28;
-      return [.50 + Math.cos(angle) * radius, .50 + Math.sin(angle) * radius];
-    });
-    poly(ctx, points, '#263039');
+    star(ctx, .50, .50, .28, '#263039');
+    return;
+  }
+  if (kind === 'jetstar' || kind === 'jetstarSilver') {
+    const silver = kind === 'jetstarSilver';
+    star(ctx, mirror ? .35 : .65, .30, .23, silver ? '#ee6026' : cream);
+    ctx.save();
+    ctx.translate(mirror ? .65 : .37, .75);
+    ctx.rotate(mirror ? .59 : -.59);
+    ctx.fillStyle = '#24242b';
+    ctx.font = 'bold .42px Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Jet', 0, 0, .65);
+    ctx.restore();
+    return;
+  }
+  if (kind === 'policeChecks') {
+    ctx.fillStyle = cream;
+    for (let row = 0; row < 2; row++) for (let col = 0; col < 9; col++) {
+      if ((col + row) % 2 === 0) ctx.fillRect(.20 + col * .069, .33 + row * .117, .071, .120);
+    }
+    return;
+  }
+  if (kind === 'brushwing') {
+    poly(ctx, [[.22, .65], [.28, .57], [.36, .55], [.47, .51], [.56, .43], [.69, .35], [.78, .37],
+      [.67, .47], [.54, .54], [.44, .55], [.38, .60], [.49, .58], [.57, .59], [.46, .64], [.33, .68]], cream);
+    return;
+  }
+  if (kind === 'singaporeBird') {
+    const gold = '#d9a646';
+    poly(ctx, [[.31, .68], [.39, .66], [.52, .58], [.51, .46], [.64, .27], [.60, .43], [.59, .56],
+      [.53, .66], [.42, .70]], gold);
+    poly(ctx, [[.35, .73], [.52, .71], [.61, .60], [.66, .44], [.79, .34], [.76, .56], [.67, .67],
+      [.57, .74], [.43, .76]], gold);
+    poly(ctx, [[.44, .67], [.34, .65], [.34, .61], [.26, .62], [.33, .58], [.41, .60], [.50, .60]], gold);
+    return;
+  }
+  if (kind === 'facets') {
+    poly(ctx, [[0, .78], [.23, .46], [.52, .56], [.34, .92]], '#a5774d');
+    poly(ctx, [[.22, .47], [.44, .07], [.52, .56]], '#d7ba92');
+    poly(ctx, [[.44, .07], [.76, .21], [.52, .56]], '#e6dbca');
+    poly(ctx, [[.52, .56], [.76, .21], [.93, .54], [.69, .70]], '#ae855b');
+    poly(ctx, [[.34, .92], [.52, .56], [.69, .70], [.57, 1]], '#f3e7d4');
+    poly(ctx, [[.69, .70], [.93, .54], [1, .98], [.79, .90]], '#8e613d');
+    poly(ctx, [[.57, 1], [.69, .70], [.79, .90], [1, .98], [1, 1]], '#c19d70');
+    return;
+  }
+  if (kind === 'oryx') {
+    const maroon = '#751d49';
+    poly(ctx, [[.28, .65], [.49, .59], [.52, .50], [.49, .44], [.62, .46], [.64, .51], [.71, .54],
+      [.65, .60], [.58, .60], [.54, .65], [.46, .72], [.34, .73]], maroon);
+    for (const [x, y] of [[.48, .53], [.54, .49]]) {
+      ctx.strokeStyle = maroon;
+      ctx.lineWidth = .035;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.quadraticCurveTo(x - .04, y - .16, x - .20, y - .22);
+      ctx.stroke();
+    }
+    poly(ctx, [[.29, .77], [.41, .75], [.54, .68], [.47, .76], [.38, .80]], maroon);
     return;
   }
   if (['virgin', 'rex', 'airasia'].includes(kind)) {
@@ -232,6 +364,6 @@ export function paintTailBadge(ctx, kind, mirror) {
     poly(ctx, [[.20, .46], [.84, .34], [.78, .54], [.14, .66]], '#d40511');
     return;
   }
-  const mark = kind === 'bird' ? '#e3bb64' : kind === 'redBird' || kind === 'oryx' ? '#9a254a' : cream;
+  const mark = kind === 'bird' ? '#e3bb64' : kind === 'redBird' ? '#9a254a' : cream;
   if (kind) poly(ctx, [[.24, .58], [.32, .50], [.69, .33], [.76, .42], [.60, .52], [.41, .58], [.63, .63]], mark);
 }
