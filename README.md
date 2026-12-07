@@ -43,8 +43,8 @@ npx playwright install chromium
 npm test
 ```
 
-13 tests across four files. Unit tests cover the `aviation.js` helpers, the
-Worker payload and the baking/painting helpers (`melbourneLighting`,
+21 tests across seven files. Unit tests cover the `aviation.js` helpers, the
+aircraft payload and the baking/painting helpers (`melbourneLighting`,
 `airlinePaint`, `aircraftArtwork`); Playwright tests drive the real page with
 stubbed feeds for aircraft pose and stand direction, the scene/detail split, the
 detail-fetch retry, follow mode, trail, filters, squawks, keyboard shortcuts and
@@ -177,17 +177,14 @@ using the following `bbox` values in the same order.
 
 ## Deploying
 
-Two shapes, both exercised against the live feeds.
-
-### 1. Node host + static front end (recommended for a public site)
-
 `server.js` is a normal HTTP service: it serves `public/` *and* the proxy, so it
 works alone, or as a CORS-enabled API behind Pages.
 
 - **Render** — the repo carries a blueprint (`render.yaml`: free plan, Singapore,
   `/healthz`, `ALLOWED_ORIGIN` preset). Dashboard → **New → Blueprint** → pick
   `thomasWos/tinymel` → Apply. Free instances sleep after 15 min idle, so the
-  first load after a quiet spell waits ~40 s before the map fills in.
+  first load after a quiet spell waits ~40 s before the map fills in. Use an
+  always-on plan or another host if that matters.
 - **Any VPS / Fly / Railway** — `PORT=8080 ALLOWED_ORIGIN=https://you.github.io npm start`
   behind a process manager or in Docker.
 
@@ -195,34 +192,19 @@ Then point the static page at it and redeploy:
 
 ```html
 <meta name="tinymel-api" content="https://tinymel-api.onrender.com/" />
-<meta name="tinymel-api-fallback" content="https://tinymel-api.<you>.workers.dev/" />
 ```
 
-The fallback is optional: the client tries the primary first with a 6 s timeout
-and only then the spare, which is what makes the Worker deployment a useful
-cold-start cushion for a free Render instance. The HUD's `via …` shows which
-feed answered; hover it to see which host served.
+Without that meta the page expects the proxy on its own origin. A second
+`<meta name="tinymel-api-fallback">` is still honoured — the client tries the
+primary with a 6 s timeout and then the spare, and the HUD's `via …` shows which
+feed answered — but there is no hosted spare any more, because an edge
+deployment of this proxy cannot carry a public site: adsb.fi challenges
+Cloudflare egress, and adsb.lol's 500 requests/day per IP is about four minutes
+of one viewer at a 5 s poll.
 
 This path is the one to use if more than a couple of people will watch: adsb.fi
 allows ~1 request/second with no daily cap, and the 2 s server cache means a
 crowd still costs one upstream call per 2 s.
-
-### 2. Static host + Cloudflare Worker
-
-`worker/worker.js` is the same proxy as an edge function, with CORS and a 2 s
-edge cache. It works, but read the quota before relying on it:
-
-| Feed | From a Worker | Limit |
-| --- | --- | --- |
-| adsb.fi | ❌ Cloudflare WAF challenge (`cdn-loop`) | 1 req/s, no daily cap |
-| adsb.lol | ✅ | **500 req/day per IP** (1,000 with a free key) |
-| aviationweather.gov (METAR and TAF) | ✅ | no key; each cached 5 min |
-| adsbdb.com (routes) | ✅ | no key; cached 30 min, 300 callsigns |
-
-One tab polling every 5 s is ~17,000 requests/day, so the Worker deployment is a
-demo, not a public site — it degrades to `429` and an empty map under sustained
-watching. Cloudflare's own 100k/day allowance is irrelevant here; the bottleneck
-is the feed.
 
 Options that are **not** recommended: public CORS relays (fragile, and you are
 shifting load onto a stranger's box), keyed APIs called from the browser (the

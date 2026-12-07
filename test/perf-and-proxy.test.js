@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
 import { createServer } from '../server.js';
-import worker from '../worker/worker.js';
 
 const site = 'https://tinymel.test';
 const publicFiles = new URL('../public/', import.meta.url);
@@ -117,10 +116,8 @@ test('server caches by radius, serves stale on upstream error, compresses static
   assert.equal(badMethod.status, 405);
 });
 
-test('worker count reflects filtered positioned aircraft', async (t) => {
-  const originalFetch = globalThis.fetch;
-  t.after(() => { globalThis.fetch = originalFetch; });
-  globalThis.fetch = async () => new Response(
+test('count reflects filtered positioned aircraft', async (t) => {
+  const { server, baseUrl } = await startTestServer(async () => new Response(
     JSON.stringify({
       ac: [
         { hex: 'a1', lat: -37.67, lon: 144.84, alt_baro: 500 },
@@ -129,11 +126,10 @@ test('worker count reflects filtered positioned aircraft', async (t) => {
       ],
     }),
     { status: 200, headers: { 'Content-Type': 'application/json' } },
-  );
+  ));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
 
-  const res = await worker.fetch(new Request('https://worker.test/api/aircraft?radius=15'));
-  assert.equal(res.status, 200);
-  const body = await res.json();
+  const body = await fetch(`${baseUrl}/api/aircraft?radius=15`).then((res) => res.json());
   assert.equal(body.aircraft.length, 2);
   assert.equal(body.count, 2);
 });

@@ -1,5 +1,5 @@
 # Publishes public/ to GitHub Pages. The page itself is static; the live feed
-# comes from the tiny proxy in worker/ (see README → Static hosting).
+# comes from server.js on Render (see README → Deploying).
 name: pages
 
 on:
