@@ -100,7 +100,7 @@ browser ──5 s poll──▶ server.js ──2 s cache───▶ adsb.fi  (
 
 **Why not just fetch the feed from the browser?** Because the public ADS-B APIs
 don't send CORS headers, so a static page cannot read them. `server.js` is a
-~430-line, zero-dependency proxy that also normalises the payload down to the
+420-line, zero-dependency proxy that also normalises the payload down to the
 dozen fields the UI needs (~300 B per aircraft instead of ~2 KB of raw ADS-B).
 
 The scenery is split in two so the first view stays small: `scene.json` carries
@@ -122,6 +122,8 @@ momentarily, especially on the ground.
 | --- | --- | --- |
 | [opendata.adsb.fi](https://opendata.adsb.fi/) | none | asks for ≤ 1 request/second |
 | [adsb.lol](https://adsb.lol/) | none | 500 requests/day |
+| [aviationweather.gov](https://aviationweather.gov/) (METAR and TAF) | none | no key; each cached 5 min |
+| [adsbdb.com](https://www.adsbdb.com/) (callsign → route) | none | no key; cached 30 min, 300 callsigns |
 
 The server caches upstream responses for `CACHE_MS` and never polls faster than
 that, so a 5 s browser poll is well inside both limits. Coverage of ground
