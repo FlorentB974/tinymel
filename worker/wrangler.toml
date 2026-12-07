@@ -1,7 +1,0 @@
-name = "tinymel-api"
-main = "worker.js"
-compatibility_date = "2026-01-01"
-
-# Locked to the Pages origin (scheme + host only; the /tinymel/ path is irrelevant).
-[vars]
-ALLOWED_ORIGIN = "https://thomaswos.github.io"
