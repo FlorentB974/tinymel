@@ -65,6 +65,29 @@ test('aircraftArtwork resolves new YMML airframes with gear and tail fin metadat
   }
 });
 
+test('known registrations, Melbourne rotorcraft callsigns, and reported airframes select the right artwork', () => {
+  const normalEmirates = airlinePaint({ flight: 'UAE406', type: 'A388' });
+  const specialEmirates = airlinePaint({ flight: 'UAE406', reg: 'a6evg' });
+  assert.notEqual(normalEmirates, specialEmirates);
+  assert.equal(specialEmirates.mark, 'uaeFlag');
+  assert.equal(aircraftArtwork({ reg: 'A6-EVG' }).skin.doubleDeck, true);
+  assert.equal(airlinePaint({ reg: 'ZK-NZE' }).scheme, 'allBlack');
+  assert.equal(airlinePaint({ flight: 'JST35', type: 'B788' }).mark, 'jetstarDreamliner');
+
+  const singapore = aircraftArtwork({ type: 'A359', flight: 'SIA228' });
+  const dreamliner = aircraftArtwork({ type: 'B789', flight: 'QFA93' });
+  assert.equal(singapore.skin.cockpit, 'mask');
+  assert.notDeepEqual(singapore.faces.map((face) => face.points), dreamliner.faces.map((face) => face.points));
+
+  const hm5 = { flight: 'HM5', type: 'UNKNOWN', category: 'A7' };
+  assert.equal(airlinePaint(hm5).registration, undefined);
+  assert.equal(airlinePaint({ ...hm5, reg: 'VH-YXI' }).registration, 'VH-YXI');
+  assert.equal(aircraftArtwork(hm5).family, 'heli');
+  assert.ok(aircraftArtwork(hm5).faces.some((face) => face.gear));
+  assert.equal(aircraftArtwork({ desc: 'Airbus Helicopters H135' }).family, 'heli');
+  assert.notEqual(aircraftArtwork({ type: 'EC45' }), aircraftArtwork({ type: 'EC45', desc: 'H145' }));
+});
+
 test('lighting selector updates scene theme and airborne aircraft show altitude lift and shadow', { timeout: 30000 }, async (t) => {
   const browser = await chromium.launch({ executablePath: process.env.TINYMEL_TEST_CHROMIUM });
   t.after(() => browser.close());
@@ -79,6 +102,7 @@ test('lighting selector updates scene theme and airborne aircraft show altitude 
   const fixtureAircraft = [
     { hex: 'aa0001', flight: 'QFA400', type: 'B738', lat: -37.675669, lon: 144.846706, ground: true, alt: 0, gs: 0, heading: 81, track: null },
     { hex: 'aa0002', flight: 'SIA228', type: 'A359', lat: -37.6733, lon: 144.8433, ground: false, alt: 3000, gs: 195, vs: 1800, heading: 160, track: 160 },
+    { hex: '7c7cc4', flight: 'HM5', category: 'A7', lat: -37.6741, lon: 144.8446, ground: false, alt: 1500, gs: 106 },
   ];
 
   const emptyPng = Buffer.from(
@@ -153,6 +177,14 @@ test('lighting selector updates scene theme and airborne aircraft show altitude 
   assert.equal(groundState.airborne, false);
   assert.equal(groundState.lift, '0px');
   assert.equal(groundState.shadowDisplay, 'none');
+
+  const hm5 = page.locator('.ac.is-helicopter').filter({ hasText: 'HM5' });
+  await hm5.waitFor({ state: 'attached' });
+  const rotorcraft = await hm5.locator('canvas').evaluate((canvas) => {
+    const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+    return data.some((channel, index) => index % 4 === 3 && channel === 255);
+  });
+  assert.equal(rotorcraft, true, 'paint the HM5 portrait even when the feed has no heading');
 
   await page.selectOption('#basemap', 'imagery');
   assert.equal(await page.locator('#lighting-control').isHidden(), true);

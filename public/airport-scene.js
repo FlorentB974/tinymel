@@ -430,6 +430,13 @@ const DETAIL_RETRY_MS = 15000;
 const DETAIL_RETRY_MAX = 3;
 const METRE = 2 ** DRAWING_ZOOM * 256 / (40075016.69 * Math.cos(37.67 * Math.PI / 180));
 const GRAIN_DETAIL_DENSITY = 2;
+const HANGAR_RISE = 6;
+const BRIDGE_RISE = 3.4;
+const BRIDGE_UNDER_RISE = BRIDGE_RISE - .72;
+const BRIDGE_UNDER_WIDTH = 2.75;
+const OCCLUSION_CELL_SIZE = 96;
+
+const buildingRise = (height) => height * METRE * PITCH_SCALE;
 
 function variation(x, y) {
   const value = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
@@ -517,6 +524,135 @@ function makePath(points, close = false) {
   return path;
 }
 
+function offsetLine(line, distance, height = 0) {
+  return line.map(([x, y], index) => {
+    const before = line[Math.max(0, index - 1)];
+    const after = line[Math.min(line.length - 1, index + 1)];
+    const dx = after[0] - before[0];
+    const dy = (after[1] - before[1]) / PITCH_SCALE;
+    const length = Math.hypot(dx, dy) || 1;
+    return [x - distance * dy / length, y + distance * dx * PITCH_SCALE / length - height];
+  });
+}
+
+function stripOutline(line, width, height = 0) {
+  return [...offsetLine(line, width / 2, height), ...offsetLine(line, -width / 2, height).reverse()];
+}
+
+function ordinaryBuildingRise(height, ring) {
+  return height > 0 ? buildingRise(height) : 1.8 + variation(...ring[0]) * 2.1;
+}
+
+function foregroundRing(ring, depth) {
+  const front = [];
+  let [x, y] = ring.at(-1);
+  for (const [nextX, nextY] of ring) {
+    if ((y >= depth) !== (nextY >= depth)) {
+      front.push([x + (nextX - x) * (depth - y) / (nextY - y), depth]);
+    }
+    if (nextY >= depth) front.push([nextX, nextY]);
+    x = nextX;
+    y = nextY;
+  }
+  return front;
+}
+
+function appendOccluder(path, points) {
+  let area = 0;
+  let [x, y] = points.at(-1);
+  for (const [nextX, nextY] of points) {
+    area += x * nextY - nextX * y;
+    x = nextX;
+    y = nextY;
+  }
+  if (Math.abs(area) < .001) return;
+  // Keep roof and wall winding consistent so overlaps fill instead of cutting holes.
+  if (area < 0) points.reverse();
+  path.addPath(makePath(points, true));
+}
+
+function makeOcclusionIndex(L, scene, points) {
+  const grid = new Map();
+  const cell = (n) => Math.floor(n / OCCLUSION_CELL_SIZE);
+
+  function visit(bounds, visitCell) {
+    for (let x = cell(bounds.min.x); x <= cell(bounds.max.x); x++) {
+      for (let y = cell(bounds.min.y); y <= cell(bounds.max.y); y++) visitCell(`${x},${y}`);
+    }
+  }
+
+  function index(ring, top, bottom = 0) {
+    if (ring.length < 3 || top <= bottom) return;
+    const base = L.bounds(ring);
+    const bounds = L.bounds([base.min.x, base.min.y - top], [base.max.x, base.max.y - bottom]);
+    const entry = { ring, top, bottom, base, bounds, depth: base.max.y };
+    visit(bounds, (key) => {
+      if (!grid.has(key)) grid.set(key, []);
+      grid.get(key).push(entry);
+    });
+  }
+
+  for (const [, height, coords] of scene.terminals) index(points(coords), buildingRise(height));
+  for (const coords of scene.hangars) index(points(coords), HANGAR_RISE);
+  for (const [height, , coords] of scene.buildings) {
+    const ring = points(coords);
+    index(ring, ordinaryBuildingRise(height, ring));
+  }
+  for (const coords of scene.bridges) {
+    index(stripOutline(points(coords), BRIDGE_UNDER_WIDTH), BRIDGE_RISE, BRIDGE_UNDER_RISE);
+  }
+
+  function nearby(bounds) {
+    const candidates = new Set();
+    visit(bounds, (key) => {
+      for (const entry of grid.get(key) ?? []) candidates.add(entry);
+    });
+    return candidates;
+  }
+
+  function mask(anchor, width) {
+    const half = width / 2;
+    const bounds = L.bounds(anchor.subtract([half, half]), anchor.add([half, half]));
+    let path = null;
+    for (const entry of nearby(bounds)) {
+      if (entry.depth <= anchor.y || !bounds.intersects(entry.bounds)) continue;
+      const front = foregroundRing(entry.ring, anchor.y);
+      if (front.length < 3) continue;
+      path ??= new Path2D();
+      appendOccluder(path, front.map(([x, y]) => [x, y - entry.top]));
+      let [x, y] = front.at(-1);
+      for (const [nextX, nextY] of front) {
+        // A concave footprint's clipping edges can span gaps between concourse arms.
+        if (y !== anchor.y || nextY !== anchor.y) {
+          appendOccluder(path, [[x, y - entry.bottom], [nextX, nextY - entry.bottom],
+            [nextX, nextY - entry.top], [x, y - entry.top]]);
+        }
+        x = nextX;
+        y = nextY;
+      }
+    }
+    return path && { path, x: bounds.min.x, y: bounds.min.y, width };
+  }
+
+  function parkingFootprints(anchor, radius) {
+    const span = radius * METRE;
+    const bounds = L.bounds(anchor.subtract([span, span]), anchor.add([span, span]));
+    const footprints = [];
+    for (const entry of nearby(bounds)) {
+      if (entry.bottom || !bounds.intersects(entry.base)) continue;
+      footprints.push(entry.ring.map(([x, y]) => {
+        // Undo the miniature rotation and tilt to get east and north metres.
+        const screenX = (x - anchor.x) / METRE;
+        const screenNorth = (anchor.y - y) / (METRE * PITCH_SCALE);
+        return [screenX * COS + screenNorth * SIN, -screenX * SIN + screenNorth * COS];
+      }));
+    }
+    return footprints;
+  }
+
+  return { mask, parkingFootprints };
+}
+
 export function makeAirportScene(L, airport, scene, crs, { initialTheme = 'day', loadDetail } = {}) {
   const [[south, west], [north, east]] = scene.bounds;
   const corners = [[north, west], [north, east], [south, east], [south, west]];
@@ -574,6 +710,8 @@ export function makeAirportScene(L, airport, scene, crs, { initialTheme = 'day',
     if (!pointsCache.has(coords)) pointsCache.set(coords, coords.map(project));
     return pointsCache.get(coords);
   }
+
+  const occlusion = makeOcclusionIndex(L, scene, projectedPoints);
 
   function touchesWindow(coords, window) {
     if (!boundsCache.has(coords)) boundsCache.set(coords, L.bounds(projectedPoints(coords)));
@@ -649,6 +787,15 @@ export function makeAirportScene(L, airport, scene, crs, { initialTheme = 'day',
   // Leaflet positions and scales the renderer during drag and zoom. Redraw the
   // visible region at native resolution after movement instead of enlarging a bitmap.
   const SceneRenderer = L.Renderer.extend({
+    aircraftOcclusion(markerPoint, zoom, pixelWidth) {
+      const scale = crs.scale(zoom) / crs.scale(DRAWING_ZOOM);
+      return occlusion.mask(markerPoint.divideBy(scale).subtract(origin), pixelWidth / scale);
+    },
+
+    parkingFootprints(coords, radius) {
+      return occlusion.parkingFootprints(projected(coords).subtract(origin), radius);
+    },
+
     _initContainer() {
       this._container = L.DomUtil.create('canvas', 'scene-canvas');
       this._ctx = this._container.getContext('2d');
@@ -816,19 +963,8 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
     }
   }
 
-  function offsetLine(line, distance, height = 0) {
-    return line.map(([x, y], index) => {
-      const before = line[Math.max(0, index - 1)];
-      const after = line[Math.min(line.length - 1, index + 1)];
-      const dx = after[0] - before[0];
-      const dy = (after[1] - before[1]) / PITCH_SCALE;
-      const length = Math.hypot(dx, dy) || 1;
-      return [x - distance * dy / length, y + distance * dx * PITCH_SCALE / length - height];
-    });
-  }
-
   function stripPath(line, width, height = 0) {
-    return makePath([...offsetLine(line, width / 2, height), ...offsetLine(line, -width / 2, height).reverse()], true);
+    return makePath(stripOutline(line, width, height), true);
   }
 
   function lineDistances(line) {
@@ -1085,7 +1221,7 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
   const buildings = scene.buildings.filter(([, , coords]) => visible(coords));
   for (const [height, color, coords] of buildings) {
     const style = variation(...points(coords)[0]);
-    const elevation = height > 0 ? height * metre * .73 : 1.8 + style * 2.1;
+    const elevation = ordinaryBuildingRise(height, points(coords));
     const roof = !palette.isNight && /^#[a-f\d]{3}([a-f\d]{3})?$/i.test(color)
       ? color
       : roofs[Math.floor(style * roofs.length)];
@@ -1249,9 +1385,9 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
   }
   ctx.lineCap = 'round';
 
-  for (const coords of scene.hangars.filter(visible)) building(coords, 6, palette.hangarRoof);
+  for (const coords of scene.hangars.filter(visible)) building(coords, HANGAR_RISE, palette.hangarRoof);
   for (const [ref, height, coords] of scene.terminals.filter((entry) => visible(entry[2]))) {
-    const elevation = height * metre * 0.73;
+    const elevation = buildingRise(height);
     const roof = building(coords, elevation, surface('roof', palette.roofFallback), true);
     ctx.save();
     ctx.clip(roof);
@@ -1282,12 +1418,12 @@ function paintScene(ctx, airport, scene, groundCorners, viewport, scale, project
   }
   for (const coords of scene.bridges.filter(visible)) {
     const ring = points(coords);
-    const rise = 3.4;
+    const rise = BRIDGE_RISE;
     const shadow = ring.map(([x, y]) => [x + rise * .84, y + rise * .56]);
     fill(stripPath(shadow, 2.9), palette.bridgeShadow);
     ctx.lineCap = 'butt';
     const shell = stripPath(ring, 2.5, rise);
-    fill(stripPath(ring, 2.75, rise - .72), palette.bridgeUnder);
+    fill(stripPath(ring, BRIDGE_UNDER_WIDTH, BRIDGE_UNDER_RISE), palette.bridgeUnder);
     fill(shell, palette.bridgeDeck);
     stroke(shell, palette.bridgeStroke, .30);
     const leftRail = makePath(offsetLine(ring, -.86, rise));

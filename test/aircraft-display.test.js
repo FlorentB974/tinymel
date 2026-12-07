@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
@@ -69,13 +70,20 @@ test('aircraft stay visible through scene loading and use the correct stand dire
     if (url.origin !== site) return route.abort();
     if (url.pathname === '/api/meta') return route.fulfill({ json: { icao: 'YMML' } });
     if (url.pathname === '/api/aircraft') return route.fulfill({ json: { source: 'fixture', aircraft } });
-    if (url.pathname === '/scene.json') await sceneReady;
+    if (url.pathname === '/scene.json') {
+      await sceneReady;
+      const scene = JSON.parse(await readFile(new URL('scene.json', publicFiles), 'utf8'));
+      // This fixture compares the stand pose with an unmasked sprite. Terminal
+      // and jet bridge depth are exercised in aircraft-occlusion.test.js.
+      return route.fulfill({ json: { ...scene, buildings: [], terminals: [], bridges: [], hangars: [] } });
+    }
     const file = new URL(url.pathname === '/' ? 'index.html' : url.pathname.slice(1), publicFiles);
     return route.fulfill({ path: fileURLToPath(file) });
   });
 
   try {
     await page.goto(site, { waitUntil: 'domcontentloaded' });
+    await page.selectOption('#lighting', 'day');
     await checkAircraft(page, aircraft[0], null);
   } finally {
     releaseScene();
