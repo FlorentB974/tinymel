@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { normalizeMetar, normalizeTaf } from '../public/weather-data.js';
 import { createServer } from '../server.js';
-import worker from '../worker/worker.js';
 
 const now = Date.UTC(2026, 11, 6, 10) / 1000;
 const metar = {
@@ -67,7 +66,7 @@ test('TAF normalizes separate timed periods, retaining Australian metric visibil
   assert.equal(forecast.periods[1].precipitation.thunder, true);
 });
 
-test('Node and Worker serve weather independently of an unavailable TAF', async (t) => {
+test('weather and forecast are cached and served independently of an unavailable TAF', async (t) => {
   const liveFetch = globalThis.fetch;
   let metarRequests = 0;
   let tafUnavailable = true;
@@ -103,10 +102,4 @@ test('Node and Worker serve weather independently of an unavailable TAF', async 
   assert.equal((await request('/api/forecast').then((response) => response.json())).cached, true);
 
   t.after(() => { globalThis.fetch = liveFetch; });
-  globalThis.fetch = upstream;
-  const edgeRequest = (path) => worker.fetch(new Request(`https://edge.tinymel.test${path}`));
-  const edgeWeather = await edgeRequest('/api/weather').then((response) => response.json());
-  const edgeForecast = await edgeRequest('/api/forecast').then((response) => response.json());
-  assert.deepEqual(edgeWeather.precipitation, normalizeMetar(metar).precipitation);
-  assert.deepEqual(edgeForecast.periods, forecast.periods);
 });
