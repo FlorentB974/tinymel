@@ -37,6 +37,9 @@ const CFG = {
 const BAND = { GROUND: 'b-ground', LOW: 'b-low', MID: 'b-mid', HIGH: 'b-high' };
 const METAR_MAX_AGE_MS = 90 * 60_000;
 const WEATHER_REFRESH_MS = 5 * 60_000;
+// Retry delays after a failed weather poll, in order. A cold API host can
+// outlast the 6 s fetch timeout, and the regular cadence is five minutes.
+const WEATHER_RETRY_MS = [15_000, 30_000, 60_000];
 const MAX_PARKING_SETBACK = 50;
 const METRES_PER_LATITUDE_DEGREE = 111320;
 
@@ -1196,6 +1199,37 @@ function renderWeather() {
   updateWindIndicator();
 }
 
+const weatherRetry = {
+  weather: { timer: null, attempt: 0 },
+  forecast: { timer: null, attempt: 0 },
+};
+
+function clearWeatherRetry(name) {
+  if (weatherRetry[name].timer) clearTimeout(weatherRetry[name].timer);
+  weatherRetry[name].timer = null;
+}
+
+/* One cold start used to leave the card reading "Unavailable" until the next
+   five minute interval. Retry a few times instead, and let a success — from a
+   retry or the interval — reset the backoff. This runs in the finally block so
+   it also covers a rejected or malformed payload. */
+function afterWeatherPoll(name, poll, failed) {
+  const entry = weatherRetry[name];
+  clearWeatherRetry(name);
+  if (!failed) {
+    entry.attempt = 0;
+    return;
+  }
+  const delay = WEATHER_RETRY_MS[entry.attempt];
+  // Hidden tabs stop polling; the visibility resume path re-polls on return.
+  if (delay == null || state.paused || document.hidden) return;
+  entry.attempt += 1;
+  entry.timer = setTimeout(() => {
+    entry.timer = null;
+    poll();
+  }, delay);
+}
+
 async function pollWeather() {
   if (!state.features.weather || state.paused || state.weatherLoading) return;
   state.weatherLoading = true;
@@ -1214,6 +1248,7 @@ async function pollWeather() {
     state.weatherAttempted = true;
     state.weatherLoading = false;
     renderWeather();
+    afterWeatherPoll('weather', pollWeather, state.weatherFailed);
   }
 }
 
@@ -1231,15 +1266,18 @@ function renderForecast() {
 async function pollForecast() {
   if (!state.features.forecast || state.paused || state.forecastLoading) return;
   state.forecastLoading = true;
+  let failed = false;
   try {
     const { payload } = await fetchFromBases('api/forecast', 6000);
     if (payload?.icao === 'YMML' && Array.isArray(payload.periods)) state.forecast = payload;
   } catch {
     // Keep the previous forecast visible until its published validity ends.
+    failed = true;
   } finally {
     state.forecastAttempted = true;
     state.forecastLoading = false;
     renderForecast();
+    afterWeatherPoll('forecast', pollForecast, failed);
   }
 }
 
@@ -1408,6 +1446,8 @@ document.addEventListener('visibilitychange', () => {
   state.paused = document.hidden;
   if (state.paused) {
     clearTimeout(state.timer);
+    clearWeatherRetry('weather');
+    clearWeatherRetry('forecast');
     if (rafId) {
       cancelAnimationFrame(rafId);
       rafId = 0;
