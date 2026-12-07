@@ -2,6 +2,13 @@ export const YMML = { lat: -37.6733, lon: 144.8433 };
 
 const EARTH_RADIUS_NM = 3440.065;
 const RAD = Math.PI / 180;
+const weatherNumber = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 1 });
+const melbourneDate = new Intl.DateTimeFormat('en-AU', {
+  day: 'numeric', month: 'short', timeZone: 'Australia/Melbourne',
+});
+const melbourneWeatherClock = new Intl.DateTimeFormat('en-AU', {
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Australia/Melbourne', timeZoneName: 'short',
+});
 
 const SQUAWKS = {
   '7500': 'Hijack',
@@ -98,23 +105,111 @@ export function estimateEtaMin(d, target = YMML) {
   return Math.max(1, Math.round((dist / d.gs) * 60));
 }
 
+function formatWind(w) {
+  if (!Number.isFinite(w.windKt)) return '';
+  if (w.windKt === 0) return 'Calm';
+  const dir = w.windDir === 'VRB' ? 'VRB' : Number.isFinite(w.windDir)
+    ? `${String(Math.round(w.windDir)).padStart(3, '0')}°` : '';
+  const gust = Number.isFinite(w.gustKt) && w.gustKt > w.windKt ? `G${Math.round(w.gustKt)}` : '';
+  return [dir, `${Math.round(w.windKt)}${gust} kt`].filter(Boolean).join(' ');
+}
+
+function formatVisibility(visibility) {
+  const metres = visibility?.metres;
+  if (!Number.isFinite(metres)) return '';
+  const distance = metres >= 1000 ? `${weatherNumber.format(metres / 1000)} km` : `${weatherNumber.format(metres)} m`;
+  if (visibility.qualifier === 'at-least') return `${distance}+`;
+  if (visibility.qualifier === 'less-than') return `<${distance}`;
+  return distance;
+}
+
+function formatCloudBase(w) {
+  if (Number.isFinite(w.cloudBaseFt)) return `${weatherNumber.format(w.cloudBaseFt)} ft AGL`;
+  if (w.cavok) return 'No low cloud';
+  if (w.clouds?.some(({ cover }) => cover === 'VV')) return 'Sky obscured';
+  if (w.clouds?.some(({ cover }) => ['SKC', 'CLR', 'NSC', 'NCD'].includes(cover))) return 'None reported';
+  return '';
+}
+
+function formatPrecipitation(w) {
+  const { state, kind, intensity } = w.precipitation ?? {};
+  if (state === 'none') return 'None reported';
+  if (state !== 'reported') return '';
+  const code = w.presentWeather ?? '';
+  const names = {
+    rain: /FZRA/.test(code) ? 'freezing rain' : /DZ/.test(code) && !/RA/.test(code) ? 'drizzle' : 'rain',
+    snow: 'snow',
+    ice: /GR|GS/.test(code) ? 'hail' : 'ice pellets',
+  };
+  const name = names[kind];
+  if (!name) return 'Reported';
+  const label = intensity === 'light' || intensity === 'heavy' ? `${intensity} ${name}` : name;
+  return label[0].toUpperCase() + label.slice(1);
+}
+
 /** Format a normalized weather payload into compact HUD readout strings. */
 export function formatMetarSummary(w) {
   if (!w) return null;
   const temp = typeof w.tempC === 'number' && Number.isFinite(w.tempC) ? `${Math.round(w.tempC)}°C` : '';
-  let wind = '';
-  if (w.windKt === 0) {
-    wind = 'Calm';
-  } else if (w.windDir === 'VRB' && typeof w.windKt === 'number') {
-    wind = `VRB ${Math.round(w.windKt)} kt`;
-  } else if (typeof w.windDir === 'number' && typeof w.windKt === 'number') {
-    const dir = String(Math.round(w.windDir)).padStart(3, '0');
-    const gust = typeof w.gustKt === 'number' && w.gustKt > w.windKt ? `G${Math.round(w.gustKt)}` : '';
-    wind = `${dir}° ${Math.round(w.windKt)}${gust} kt`;
-  }
   const qnh = typeof w.qnh === 'number' && Number.isFinite(w.qnh) ? `QNH ${Math.round(w.qnh)}` : '';
-  const active = inferActiveRunways(w.windDir, w.windKt);
+  const active = Number.isFinite(w.windKt) ? inferActiveRunways(w.windDir, w.windKt) : [];
   const runways = active.length ? `RWY ${active.join('/')}` : '';
   const fltCat = w.flightCategory ? String(w.flightCategory).toUpperCase() : '';
-  return { temp, wind, qnh, runways, fltCat, active };
+  return {
+    temp, wind: formatWind(w), qnh, runways, fltCat, active,
+    visibility: formatVisibility(w.visibility) || 'Unknown',
+    cloudBase: formatCloudBase(w) || 'Unknown',
+    precipitation: formatPrecipitation(w) || 'Unknown',
+  };
+}
+
+export function formatAirportWeatherTime(value, now = Date.now()) {
+  const time = Date.parse(value);
+  if (!Number.isFinite(time)) return '';
+  const date = melbourneDate.format(time);
+  const clock = melbourneWeatherClock.format(time);
+  return date === melbourneDate.format(now) ? clock : `${date} ${clock}`;
+}
+
+function isConditional(period) {
+  return Number.isFinite(period.probability) || /PROB|TEMPO|INTER/.test(period.change);
+}
+
+/** Show the next forecast change, or the prevailing forecast if no change remains. */
+export function formatTafSummary(forecast, now = Date.now()) {
+  const validTo = Date.parse(forecast?.validTo);
+  if (!(validTo > now) || !Array.isArray(forecast.periods)) return null;
+  const validFrom = Date.parse(forecast.validFrom);
+  const periods = forecast.periods.map((period) => ({
+    ...period,
+    start: Math.max(Date.parse(period.from), Number.isFinite(validFrom) ? validFrom : -Infinity),
+    end: Math.min(Date.parse(period.to), validTo),
+  })).filter(({ start, end }) => start < end && end > now);
+  const upcoming = periods.filter(({ start }) => start > now)
+    .sort((a, b) => a.start - b.start || Number(isConditional(a)) - Number(isConditional(b)));
+  const ongoing = periods.filter(({ start }) => start <= now).sort((a, b) => b.start - a.start);
+  const period = upcoming[0] ?? ongoing.find((item) => !isConditional(item)) ?? ongoing[0];
+  if (!period) return null;
+
+  const startsLater = period.start > now;
+  const transitionTo = Date.parse(period.transitionTo);
+  let time = startsLater ? period.start : period.end;
+  let when = startsLater ? 'From' : 'Until';
+  if (Number.isFinite(period.probability)) when = `${period.probability}% chance ${when.toLowerCase()}`;
+  else if (isConditional(period)) when = `Temporary ${when.toLowerCase()}`;
+  else if (period.change === 'BECMG' && transitionTo > now && transitionTo <= period.end) {
+    when = 'Becoming by';
+    time = transitionTo;
+  } else if (period.change === 'BECMG' && startsLater) when = 'Becoming from';
+
+  const visibility = formatVisibility(period.visibility);
+  const cloud = formatCloudBase(period);
+  const precipitation = formatPrecipitation(period);
+  const conditions = [
+    period.precipitation?.thunder && 'Thunderstorms',
+    precipitation && (period.precipitation?.state === 'none' ? 'No precipitation forecast' : precipitation),
+    visibility && `${visibility} visibility`,
+    cloud && (Number.isFinite(period.cloudBaseFt) ? `Cloud base ${cloud}` : cloud),
+  ].filter(Boolean).join(' · ');
+  return { timing: `${when} ${formatAirportWeatherTime(new Date(time).toISOString(), now)}`, conditions: conditions || formatWind(period) };
 }

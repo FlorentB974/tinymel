@@ -12,9 +12,15 @@ operator's representative fleet livery when the feed identifies a supported
 airline. Special liveries depend on the individual aircraft. The mouse wheel
 and trackpad zoom continuously around the pointer.
 
-The header carries the current YMML METAR — flight category, temperature,
-surface wind, QNH and the runway the wind favours — and a wind arrow sits over
-the map. Aircraft popups add origin and destination when the callsign resolves.
+The airport card shows the latest YMML METAR, including surface wind,
+visibility, the lowest reported cloud base and precipitation. Fresh reports
+drive drifting cloud banks, haze and windsocks in the 3D miniature. Rain catches
+the airfield lights and leaves reflections on wet pavement. In heavy rain,
+droplets near the edges refract the scene. Reported thunderstorms light up
+the clouds and the airfield.
+When precipitation is unavailable, the card shows **Unknown**.
+The separate TAF outlook shows expected changes in Melbourne time.
+Aircraft popups add origin and destination when the callsign resolves.
 
 ![TinyMel showing live traffic over the 3D miniature of Melbourne Airport](docs/screenshot.jpg)
 
@@ -85,7 +91,7 @@ The traffic panel with dusk lighting on the miniature:
 
 ```
 browser ──5 s poll──▶ server.js ──2 s cache───▶ adsb.fi  (fallback: adsb.lol)
-   ▲                     ├──5 min cache───▶ aviationweather.gov (METAR)
+   ▲                     ├──5 min caches──▶ aviationweather.gov (METAR and TAF)
    │                     └──30 min cache──▶ api.adsbdb.com (callsign → route)
    └── JSON, trimmed ────┘
          public/airport.json + public/scene.json   (OSM geometry, baked once)
@@ -210,7 +216,7 @@ edge cache. It works, but read the quota before relying on it:
 | --- | --- | --- |
 | adsb.fi | ❌ Cloudflare WAF challenge (`cdn-loop`) | 1 req/s, no daily cap |
 | adsb.lol | ✅ | **500 req/day per IP** (1,000 with a free key) |
-| aviationweather.gov (METAR) | ✅ | no key; cached 5 min |
+| aviationweather.gov (METAR and TAF) | ✅ | no key; each cached 5 min |
 | adsbdb.com (routes) | ✅ | no key; cached 30 min, 300 callsigns |
 
 One tab polling every 5 s is ~17,000 requests/day, so the Worker deployment is a

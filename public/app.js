@@ -11,16 +11,20 @@ import {
   miniatureProjection,
   pixelsPerMetre,
 } from './airport-scene.js';
+import { createWeatherEffects, weatherPavement } from './weather-effects.js';
 import {
   YMML,
   distanceNm,
   emergencySquawk,
   estimateEtaMin,
   flightPhase,
+  formatAirportWeatherTime,
   formatMetarSummary,
+  formatTafSummary,
   isFlightCallsign,
   verticalTrend,
 } from './aviation.js';
+import { normalizeMetar } from './weather-data.js';
 
 const CFG = {
   center: [-37.6733, 144.8433],
@@ -31,6 +35,8 @@ const CFG = {
 };
 
 const BAND = { GROUND: 'b-ground', LOW: 'b-low', MID: 'b-mid', HIGH: 'b-high' };
+const METAR_MAX_AGE_MS = 90 * 60_000;
+const WEATHER_REFRESH_MS = 5 * 60_000;
 const MAX_PARKING_SETBACK = 50;
 const METRES_PER_LATITUDE_DEGREE = 111320;
 
@@ -54,7 +60,7 @@ const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').mat
 
 const state = {
   apiBases: META_BASES,
-  features: { weather: false, route: false },
+  features: { weather: false, forecast: false, route: false },
   planes: new Map(),
   selected: null,
   following: null,
@@ -64,12 +70,17 @@ const state = {
   phaseFilter: 'all',
   sortBy: 'default',
   weather: null,
+  weatherLoading: false,
+  weatherAttempted: false,
+  weatherFailed: false,
+  forecast: null,
+  forecastLoading: false,
+  forecastAttempted: false,
   routeCache: new Map(),
   lastOk: 0,
   error: '',
   paused: false,
   timer: null,
-  weatherTimer: null,
 };
 let showAircraftDetail = false;
 let lightingMode = 'auto';
@@ -93,6 +104,7 @@ const map = L.map('map', {
 
 map.attributionControl.setPrefix('');
 map.createPane('scenery').style.zIndex = 250;
+const weatherEffects = createWeatherEffects(map);
 
 // Drive Leaflet's zoom lifecycle continuously so the scenery and aircraft share
 // every intermediate frame. The scene renderer redraws its detail on moveend.
@@ -181,6 +193,9 @@ function updateZoomControls() {
   $('zoom-in').disabled = zoom >= map.getMaxZoom();
   $('zoom-out').disabled = zoom <= map.getMinZoom();
   const metreSize = pixelsPerMetre(zoom);
+  // Published as the map's current scale: the sprite size is clamped per
+  // airframe, so this is the only direct read of the zoom on the element.
+  $('map').style.setProperty('--metre-size', `${metreSize}px`);
   for (const plane of state.planes.values()) {
     updateAircraftSize(plane, metreSize);
     updateAltitudeVisuals(plane);
@@ -225,11 +240,19 @@ const airportLayer = L.layerGroup([], {
 });
 const sceneLabels = L.layerGroup();
 
+function updateSceneWeather() {
+  const report = currentWeather();
+  const expiresAt = report ? Date.parse(report.observedAt) + METAR_MAX_AGE_MS : null;
+  scenery?.setPavement(weatherPavement(report));
+  weatherEffects.update(report, resolvedLighting(), basemapKey === 'illustrated', expiresAt);
+}
+
 function applyLighting() {
   const theme = resolvedLighting();
   $('map').dataset.lighting = basemapKey === 'illustrated' ? theme : 'day';
   $('lighting-control').hidden = basemapKey !== 'illustrated';
   scenery?.setTheme(theme);
+  updateSceneWeather();
   for (const plane of state.planes.values()) drawPlane(plane);
 }
 
@@ -252,6 +275,7 @@ function setBasemap(key) {
   scenery?.remove();
   airportLayer.remove();
   sceneLabels.remove();
+  updateSceneWeather();
   basemap = labelLayer = null;
   const projection = key === 'illustrated' ? miniatureCrs : L.CRS.EPSG3857;
   if (map.options.crs !== projection) {
@@ -278,6 +302,7 @@ function setBasemap(key) {
 
   if (key === 'illustrated') {
     if (scenery) {
+      scenery.setTheme(resolvedLighting());
       scenery.addTo(map);
       updateSceneLabels();
     } else {
@@ -319,6 +344,7 @@ async function loadAirport() {
       initialTheme: resolvedLighting(),
       loadDetail: () => fetch('scene-detail.json').then(readJson),
     });
+    weatherEffects.setAirfield(airport, scene);
     standLines = scene.stands;
     for (const plane of state.planes.values()) {
       plane.standHeading = parkingHeading(plane.data);
@@ -1096,30 +1122,27 @@ async function fetchFromBases(path, timeoutMs = 6000) {
 async function resolveApiBases() {
   try {
     const res = await fetch('api/meta', { cache: 'no-store' });
-    if (!res.ok) {
-      state.features = { weather: true, route: true };
-      return META_BASES;
-    }
-    const meta = await res.json();
+    const meta = res.ok ? await res.json() : null;
     if (meta?.icao) {
       state.features = {
         weather: Boolean(meta.features?.includes('weather')),
+        forecast: Boolean(meta.features?.includes('forecast')),
         route: Boolean(meta.features?.includes('route')),
       };
       return [''];
     }
-    state.features = { weather: true, route: true };
-    return META_BASES;
   } catch {
-    state.features = { weather: true, route: true };
-    return META_BASES;
+    // GitHub Pages has no same-origin API.
   }
+  state.features = { weather: true, forecast: true, route: true };
+  return META_BASES;
 }
 
 function updateWindIndicator() {
   const box = $('wind-indicator');
   const w = state.weather;
-  if (!w || w.windKt == null) {
+  const aged = Number.isFinite(Date.parse(w?.observedAt)) && !currentWeather();
+  if (!Number.isFinite(w?.windKt) || w.stale || aged) {
     box.hidden = true;
     return;
   }
@@ -1131,36 +1154,92 @@ function updateWindIndicator() {
   box.hidden = false;
 }
 
+function currentWeather(now = Date.now()) {
+  const weather = state.weather;
+  const observed = Date.parse(weather?.observedAt);
+  return !weather?.stale && observed > now - METAR_MAX_AGE_MS && observed <= now + 5 * 60_000 ? weather : null;
+}
+
 function renderWeather() {
-  const el = $('weather');
-  const summary = formatMetarSummary(state.weather);
-  if (!summary) {
-    el.hidden = true;
-    updateWindIndicator();
-    return;
-  }
-  const catClass = summary.fltCat ? `is-${summary.fltCat.toLowerCase()}` : '';
+  updateSceneWeather();
+  if (!state.weatherAttempted) return;
+  const live = currentWeather();
+  const precipitation = live?.precipitation;
+  $('airfield').classList.toggle('is-raining', precipitation?.state === 'reported' && precipitation.kind === 'rain');
+  const report = state.weather;
+  const summary = formatMetarSummary(report);
+  const time = $('weather-observed-time');
+  time.textContent = formatAirportWeatherTime(report?.observedAt);
+  time.dateTime = time.textContent ? report.observedAt : '';
+  time.hidden = !time.textContent;
+  const status = $('weather-metartag');
+  if (!report) status.textContent = 'Unavailable';
+  else if (report.stale || (time.textContent && !live)) status.textContent = 'Stale';
+  else if (!time.textContent) status.textContent = 'Time unknown';
+  else status.textContent = state.weatherFailed ? 'Last report' : '';
+  status.hidden = !status.textContent;
+
+  const strip = $('weather-summary');
+  const catClass = ['VFR', 'MVFR', 'IFR', 'LIFR'].includes(summary?.fltCat) ? `is-${summary.fltCat.toLowerCase()}` : '';
   const parts = [
-    summary.fltCat ? `<span class="flt-cat ${catClass}">${esc(summary.fltCat)}</span>` : '',
-    summary.temp ? `<span>${esc(summary.temp)}</span>` : '',
-    summary.wind ? `<span>${esc(summary.wind)}</span>` : '',
-    summary.qnh ? `<span>${esc(summary.qnh)}</span>` : '',
-    summary.runways ? `<span>${esc(summary.runways)}</span>` : '',
+    summary?.fltCat ? `<span class="flt-cat ${catClass}">${esc(summary.fltCat)}</span>` : '',
+    ...[summary?.temp, summary?.wind, summary?.qnh, summary?.runways, precipitation?.thunder && 'Thunderstorm']
+      .filter(Boolean).map((item) => `<span>${esc(item)}</span>`),
   ].filter(Boolean);
-  el.innerHTML = parts.join('');
-  el.title = state.weather.raw || '';
-  el.hidden = false;
+  strip.innerHTML = parts.join('');
+  strip.title = report?.raw || '';
+  strip.hidden = !parts.length;
+  $('weather-visibility').textContent = summary?.visibility ?? 'Unknown';
+  $('weather-cloud-base').textContent = summary?.cloudBase ?? 'Unknown';
+  $('weather-precipitation').textContent = summary?.precipitation ?? 'Unknown';
+  $('weather').hidden = false;
   updateWindIndicator();
 }
 
 async function pollWeather() {
-  if (!state.features.weather) return;
+  if (!state.features.weather || state.paused || state.weatherLoading) return;
+  state.weatherLoading = true;
   try {
     const { payload } = await fetchFromBases('api/weather', 6000);
-    state.weather = payload;
-    renderWeather();
+    if (payload?.icao !== 'YMML') throw new Error('Invalid METAR response');
+    // Older proxies sent the raw report and wind fields before decoding the sky conditions.
+    const sky = !Object.hasOwn(payload, 'precipitation') && typeof payload.raw === 'string'
+      ? normalizeMetar({ rawOb: payload.raw, reportTime: payload.observedAt })
+      : null;
+    state.weather = { ...sky, ...payload };
+    state.weatherFailed = false;
   } catch {
-    // Weather enrichment is optional; keep existing or hidden readout silently.
+    state.weatherFailed = true;
+  } finally {
+    state.weatherAttempted = true;
+    state.weatherLoading = false;
+    renderWeather();
+  }
+}
+
+function renderForecast() {
+  if (!state.forecastAttempted) return;
+  const summary = formatTafSummary(state.forecast);
+  const expires = Date.parse(state.forecast?.validTo);
+  $('weather-forecast-period').textContent = summary?.timing ?? (expires <= Date.now() ? 'Expired' : 'Unavailable');
+  const conditions = $('weather-forecast-conditions');
+  conditions.textContent = summary?.conditions ?? '';
+  conditions.hidden = !conditions.textContent;
+  $('weather-forecast').hidden = false;
+}
+
+async function pollForecast() {
+  if (!state.features.forecast || state.paused || state.forecastLoading) return;
+  state.forecastLoading = true;
+  try {
+    const { payload } = await fetchFromBases('api/forecast', 6000);
+    if (payload?.icao === 'YMML' && Array.isArray(payload.periods)) state.forecast = payload;
+  } catch {
+    // Keep the previous forecast visible until its published validity ends.
+  } finally {
+    state.forecastAttempted = true;
+    state.forecastLoading = false;
+    renderForecast();
   }
 }
 
@@ -1335,7 +1414,10 @@ document.addEventListener('visibilitychange', () => {
     }
   } else {
     poll();
+    renderWeather();
+    renderForecast();
     pollWeather();
+    pollForecast();
     for (const p of state.planes.values()) {
       if (p.anim) {
         startAnimation();
@@ -1351,7 +1433,11 @@ loadAirport();
 tickClock();
 syncAutoLightingLabel();
 setInterval(tickClock, 1000);
-setInterval(syncAutoLightingLabel, 60000);
+setInterval(() => {
+  syncAutoLightingLabel();
+  renderWeather();
+  renderForecast();
+}, 60_000);
 setInterval(() => {
   if (state.lastOk && Date.now() - state.lastOk > CFG.refreshMs * 4) setStatus('stale');
 }, 2000);
@@ -1381,5 +1467,7 @@ setBasemap($('basemap').value);
   state.apiBases = await resolveApiBases();
   poll();
   pollWeather();
-  state.weatherTimer = setInterval(pollWeather, 300_000);
+  pollForecast();
+  setInterval(pollWeather, WEATHER_REFRESH_MS);
+  setInterval(pollForecast, WEATHER_REFRESH_MS);
 })();
