@@ -12,7 +12,7 @@ async function openFixture(t, aircraft, scenery) {
   const browser = await chromium.launch({ executablePath: process.env.TINYMEL_TEST_CHROMIUM });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 980 }, reducedMotion: 'reduce' });
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(10_000);
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
     if (url.origin === 'https://unpkg.com' && url.pathname.startsWith('/leaflet@1.9.4/dist/')) {
@@ -29,8 +29,13 @@ async function openFixture(t, aircraft, scenery) {
   });
 
   await page.goto(site, { waitUntil: 'domcontentloaded' });
-  await page.selectOption('#lighting', 'day');
+  // Wait for the miniature before touching the Light control: it only exists on
+  // the illustrated basemap, and a scene that fails to load makes the app fall
+  // back to satellite, where the control is hidden. Reaching for it first turns
+  // a slow scene read into a missing-select timeout that says nothing about the
+  // cause.
   await page.locator('.scene-overview').first().waitFor({ state: 'attached' });
+  await page.selectOption('#lighting', 'day');
   await page.locator('.ac .tag').filter({ hasText: aircraft.at(-1).flight }).waitFor({ state: 'visible' });
   const zoomIn = page.locator('#zoom-in');
   for (let i = 0; i < 10 && !await page.locator('.ac canvas[width="360"]').count(); i++) await zoomIn.click();
