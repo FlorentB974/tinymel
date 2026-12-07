@@ -64,7 +64,7 @@ function centreInk(canvas) {
   return ink;
 }
 
-async function weatherPage(t, { viewport = { width: 1440, height: 980 }, useClock = false } = {}) {
+async function weatherPage(t, { viewport = { width: 1440, height: 980 }, useClock = false, weatherFails = 0 } = {}) {
   const browser = await chromium.launch({ executablePath: process.env.TINYMEL_TEST_CHROMIUM });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport, reducedMotion: 'reduce' });
@@ -75,6 +75,7 @@ async function weatherPage(t, { viewport = { width: 1440, height: 980 }, useCloc
   page.on('pageerror', (error) => errors.push(error.message));
 
   let report = observation;
+  let weatherFailures = weatherFails;
   let releaseForecast;
   const forecastResponse = new Promise((resolve) => { releaseForecast = resolve; });
   t.after(releaseForecast);
@@ -90,7 +91,13 @@ async function weatherPage(t, { viewport = { width: 1440, height: 980 }, useCloc
       const aircraft = [{ hex: '7c7c03', flight: 'JST971', type: 'A320', lat: -37.675669, lon: 144.846706, ground: true, alt: 0, gs: 0 }];
       return route.fulfill({ json: { source: 'fixture', aircraft } });
     }
-    if (url.pathname === '/api/weather') return route.fulfill({ json: report });
+    if (url.pathname === '/api/weather') {
+      if (weatherFailures > 0) {
+        weatherFailures -= 1;
+        return route.fulfill({ status: 502, json: { error: 'host cold' } });
+      }
+      return route.fulfill({ json: report });
+    }
     if (url.pathname === '/api/forecast') {
       await forecastResponse;
       return route.fulfill({ json: forecast });
@@ -105,7 +112,7 @@ async function weatherPage(t, { viewport = { width: 1440, height: 980 }, useCloc
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await (await weatherResponse).finished();
   };
-  return { page, errors, releaseForecast, refreshWith };
+  return { page, errors, releaseForecast, refreshWith, failWeather: (count) => { weatherFailures = count; } };
 }
 
 function controlDecoration(control) {
@@ -228,5 +235,21 @@ test('lightning needs fresh observed thunder and enabled motion', { timeout: 300
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.clock.runFor(1700);
   assert.equal(await atmosphere.getAttribute('data-lightning'), 'off', 'stale thunder should produce no strike');
+  assert.deepEqual(errors, []);
+});
+
+test('a failed weather poll is retried before the five minute cadence', { timeout: 30000 }, async (t) => {
+  const { page, errors } = await weatherPage(t, { useClock: true, weatherFails: 1 });
+  await page.goto(origin, { waitUntil: 'domcontentloaded' });
+  await page.locator('#weather').waitFor({ state: 'visible' });
+  const status = page.locator('#weather-metartag');
+  assert.match(await status.textContent(), /unavailable/i, 'a failed first poll should read Unavailable');
+  assert.equal(await page.locator('#weather-summary').isVisible(), false);
+
+  // The regular cadence is five minutes away; the retry is what recovers this.
+  await page.clock.runFor(16_000);
+  await page.locator('#weather-summary .flt-cat').waitFor({ state: 'visible' });
+  assert.match(await page.locator('#weather-visibility').textContent(), /3\.5\s*km/i);
+  assert.equal(await status.textContent(), '');
   assert.deepEqual(errors, []);
 });

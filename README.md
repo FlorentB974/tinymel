@@ -43,7 +43,7 @@ npx playwright install chromium
 npm test
 ```
 
-21 tests across seven files. Unit tests cover the `aviation.js` helpers, the
+22 tests across seven files. Unit tests cover the `aviation.js` helpers, the
 aircraft payload and the baking/painting helpers (`melbourneLighting`,
 `airlinePaint`, `aircraftArtwork`); Playwright tests drive the real page with
 stubbed feeds for aircraft pose and stand direction, the scene/detail split, the
